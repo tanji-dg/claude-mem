@@ -25,6 +25,7 @@ const EXCLUDED_PATTERNS = [
   /server\/runtime\/ServerService\.ts$/,  // server CLI entry point (status/usage output, process.exit)
   /integrations\/McpIntegrations\.ts$/,  // CLI installer for MCP integrations (interactive install output)
   /media\/smoke\.ts$/,  // `worker-service media-smoke` prints its one JSON result line to the terminal for the binary smoke check
+  /sync\/E2ECodec\.ts$/,  // Pure AES-GCM codec holding key material; logging happens at the e2e-setup/CanonicalContent call sites and must never see the key
 ];
 
 interface FileAnalysis {
