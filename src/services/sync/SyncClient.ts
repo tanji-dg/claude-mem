@@ -70,6 +70,7 @@ import {
   decodeHubChange,
   type CanonicalHubChange,
 } from './CanonicalContent.js';
+import { E2EError } from './E2ECodec.js';
 
 /**
  * A new Realtime connection must have its channel join acknowledged
@@ -121,6 +122,10 @@ export function decodeChanges(values: unknown[]): Array<SyncOp | UndecodableOp> 
         deleted_at: body.deleted_at,
       };
     } catch (error) {
+      // A change sealed under another key (or tampered with) is not a poison
+      // op: setting it aside would move the cursor past data this device could
+      // read once it holds the right key. Fail the page so sync keeps retrying.
+      if (error instanceof E2EError) throw error;
       // One change we cannot decode must not fail the whole page forever:
       // keep its seq (the page stays contiguous) and let SyncApply set it
       // aside. This includes valid wire uint64s that cannot be represented
