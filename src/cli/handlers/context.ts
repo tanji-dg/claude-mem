@@ -17,7 +17,7 @@ import {
   recordWorkerUnreachable,
 } from '../../shared/worker-utils.js';
 import { getProjectContext } from '../../utils/project-name.js';
-import { HOOK_EXIT_CODES, HOOK_TIMEOUTS } from '../../shared/hook-constants.js';
+import { HOOK_EXIT_CODES, HOOK_TIMEOUTS, isContextInjectDisabledByEnv } from '../../shared/hook-constants.js';
 import { logger } from '../../utils/logger.js';
 import { loadFromFileOnce } from '../../shared/hook-settings.js';
 import { shouldTrackProject } from '../../shared/should-track-project.js';
@@ -473,6 +473,14 @@ export const contextHandler: EventHandler = {
     // timeline (see src/shared/codex-compaction-gate.ts).
     if (input.platform === 'codex') {
       clearTimelinePending(input.sessionId, input.agentId);
+    }
+
+    // CLAUDE_MEM_DISABLE_CONTEXT_INJECT=1: inject nothing for this process
+    // (per-project via settings.json env). Recording and search are untouched.
+    // Checked before any worker call, for every sessionSource.
+    if (isContextInjectDisabledByEnv()) {
+      delete emptyResult.workStateTelemetry;
+      return emptyResult;
     }
 
     // --continue, --resume and /resume restore the existing conversation.

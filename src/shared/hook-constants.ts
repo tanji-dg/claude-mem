@@ -88,6 +88,23 @@ export function isToolHookDisabledByEnv(
 }
 
 /**
+ * Opt-out gate for the SessionStart context injection (fork addition).
+ *
+ * CLAUDE_MEM_DISABLE_CONTEXT_INJECT=1 makes the `context` handler return an
+ * empty additionalContext (no timeline, no memory instructions) without asking
+ * the worker. Unlike CLAUDE_MEM_EXCLUDED_PROJECTS, which stops recording too,
+ * only the injection is switched off: observation, summarize, session-end and
+ * the search tools (MCP / mem-search) never read this flag. A project's
+ * settings.json `env` reaches the hook process, so it can be set per project.
+ * It applies to every SessionStart source (startup, resume, clear, compact).
+ */
+export function isContextInjectDisabledByEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return isEnvFlagOn(env.CLAUDE_MEM_DISABLE_CONTEXT_INJECT);
+}
+
+/**
  * Opt-out gate for the Stop-hook session summary (#4734).
  *
  * Headless read-only runs (a `codex exec` review of a staged diff, dispatched
