@@ -15,7 +15,7 @@ import type { Server } from 'node:http';
 import { MediaRoutes } from '../../src/services/worker/http/routes/MediaRoutes.js';
 import { SessionStore } from '../../src/services/sqlite/SessionStore.js';
 import { MediaStore, mediaEventKey } from '../../src/services/media/store.js';
-import { MediaCloudClient, MediaCloudReplicaResolver, MediaCloudSync, mediaCloudUploadsEnabled } from '../../src/services/media/cloud.js';
+import { MediaCloudClient, MediaCloudReplicaResolver, MediaCloudSync, mediaCloudPlaneAvailable, mediaCloudUploadsEnabled } from '../../src/services/media/cloud.js';
 import { CloudSync, type CloudSyncSettingKeys } from '../../src/services/sync/CloudSync.js';
 import { SyncApply } from '../../src/services/sync/SyncApply.js';
 import { SyncClient } from '../../src/services/sync/SyncClient.js';
@@ -481,6 +481,25 @@ describe('media upload state is independent of text sync', () => {
     expect(mediaCloudUploadsEnabled({ ...base, CLAUDE_MEM_MEDIA_CAPTURE_ENABLED: 'false' })).toBe(false);
     expect(mediaCloudUploadsEnabled({ ...base, CLAUDE_MEM_CLOUD_SYNC_HUB_URL: ' ' })).toBe(false);
     expect(mediaCloudUploadsEnabled({ ...base, CLAUDE_MEM_CLOUD_SYNC_TOKEN: '' })).toBe(false);
+  });
+
+  it('keeps the cmem.ai media plane off whenever end-to-end sync is requested', () => {
+    const base = { CLAUDE_MEM_CLOUD_SYNC_TOKEN: TOKEN, CLAUDE_MEM_CLOUD_SYNC_USER_ID: 'u', CLAUDE_MEM_CLOUD_SYNC_HUB_URL: 'https://hub.test', CLAUDE_MEM_MEDIA_CAPTURE_ENABLED: 'true' };
+    const previousKey = process.env.CLAUDE_MEM_CLOUD_SYNC_E2E_KEY;
+    delete process.env.CLAUDE_MEM_CLOUD_SYNC_E2E_KEY;
+    try {
+      expect(mediaCloudPlaneAvailable(base)).toBe(true);
+      // Plaintext images must never leave an E2E device, and a self-hosted
+      // hub's token is refused by Pro on every retry (unauthorized_owner).
+      expect(mediaCloudPlaneAvailable({ ...base, CLAUDE_MEM_CLOUD_SYNC_E2E: 'true' })).toBe(false);
+      expect(mediaCloudUploadsEnabled({ ...base, CLAUDE_MEM_CLOUD_SYNC_E2E: ' TRUE ' })).toBe(false);
+      expect(mediaCloudPlaneAvailable({ ...base, CLAUDE_MEM_CLOUD_SYNC_E2E: 'false' })).toBe(true);
+      process.env.CLAUDE_MEM_CLOUD_SYNC_E2E_KEY = 'cmem-e2e-v1:unusable';
+      expect(mediaCloudPlaneAvailable(base)).toBe(false);
+    } finally {
+      if (previousKey === undefined) delete process.env.CLAUDE_MEM_CLOUD_SYNC_E2E_KEY;
+      else process.env.CLAUDE_MEM_CLOUD_SYNC_E2E_KEY = previousKey;
+    }
   });
 
   it('uploads nothing when uploads are disabled, while text still syncs', async () => {

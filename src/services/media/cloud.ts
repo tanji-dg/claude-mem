@@ -12,6 +12,7 @@ import {
 import { logger } from '../../utils/logger.js';
 import type { MediaStore, VariantMetadata } from './store.js';
 import { isCloudSyncConfigured } from '../sync/CloudSync.js';
+import { syncE2ERequested } from '../sync/e2e-setup.js';
 
 /**
  * Owner cloud media plane client and the local upload/deletion/replica jobs
@@ -48,11 +49,23 @@ export interface MediaCloudSettings {
   CLAUDE_MEM_CLOUD_SYNC_USER_ID: string;
   CLAUDE_MEM_CLOUD_SYNC_HUB_URL: string;
   CLAUDE_MEM_MEDIA_CAPTURE_ENABLED: string;
+  CLAUDE_MEM_CLOUD_SYNC_E2E?: string;
 }
 
-/** Uploads run only with capture on AND cloud sync configured (CloudSync's exact predicate). */
+/**
+ * The media plane is cmem.ai Pro's `/api/observation-media`, which receives
+ * plaintext images. End-to-end sync promises that no server sees plaintext,
+ * and its hub is self-hosted, so its token is not a Pro credential either:
+ * with E2E requested (even with an unusable key) the plane stays off and
+ * images stay local. Otherwise it needs cloud sync credentials.
+ */
+export function mediaCloudPlaneAvailable(settings: Omit<MediaCloudSettings, 'CLAUDE_MEM_MEDIA_CAPTURE_ENABLED'>): boolean {
+  return isCloudSyncConfigured(settings) && !syncE2ERequested(settings);
+}
+
+/** Uploads run only with capture on AND the media plane available. */
 export function mediaCloudUploadsEnabled(settings: MediaCloudSettings): boolean {
-  return settings.CLAUDE_MEM_MEDIA_CAPTURE_ENABLED === 'true' && isCloudSyncConfigured(settings);
+  return settings.CLAUDE_MEM_MEDIA_CAPTURE_ENABLED === 'true' && mediaCloudPlaneAvailable(settings);
 }
 
 /** Replica reads and queued deletions need only the cloud sync credentials. */

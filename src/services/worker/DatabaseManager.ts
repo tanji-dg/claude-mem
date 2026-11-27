@@ -9,7 +9,7 @@ import { BackupManager } from '../backup/BackupManager.js';
 import { SettingsDefaultsManager } from '../../shared/SettingsDefaultsManager.js';
 import { USER_SETTINGS_PATH, DB_PATH, DATA_DIR, ensurePrivateDir } from '../../shared/paths.js';
 import { MediaStore } from '../media/store.js';
-import { MediaCloudClient, MediaCloudReplicaResolver, MediaCloudSync, mediaCloudUploadsEnabled } from '../media/cloud.js';
+import { MediaCloudClient, MediaCloudReplicaResolver, MediaCloudSync, mediaCloudPlaneAvailable, mediaCloudUploadsEnabled } from '../media/cloud.js';
 import { cmemProOrigin } from '../../shared/cmem-gateway.js';
 import { MediaError } from '../../shared/media-contract.js';
 import { logger } from '../../utils/logger.js';
@@ -97,8 +97,14 @@ export class DatabaseManager {
 
     // Media upload/deletion runs beside, never inside, native text sync.
     // Queued cloud deletions drain whenever sync credentials exist; uploads
-    // additionally require CLAUDE_MEM_MEDIA_CAPTURE_ENABLED.
-    const mediaCloudClient = cloudSyncConfigured
+    // additionally require CLAUDE_MEM_MEDIA_CAPTURE_ENABLED. End-to-end sync
+    // keeps the plane off entirely: it would send plaintext images to cmem.ai
+    // with a self-hosted hub's token, which Pro refuses on every retry.
+    const mediaCloudAvailable = mediaCloudPlaneAvailable(settings);
+    if (cloudSyncConfigured && !mediaCloudAvailable) {
+      logger.info('CLOUD_SYNC', 'Media cloud plane off: end-to-end sync keeps images on this device');
+    }
+    const mediaCloudClient = mediaCloudAvailable
       ? new MediaCloudClient({ baseUrl: cmemProOrigin(), token: settings.CLAUDE_MEM_CLOUD_SYNC_TOKEN })
       : null;
     this.mediaReplicaResolver = new MediaCloudReplicaResolver(this.mediaStore, mediaCloudClient);

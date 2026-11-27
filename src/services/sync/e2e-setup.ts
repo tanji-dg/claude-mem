@@ -9,6 +9,16 @@ import { logger } from '../../utils/logger.js';
 import { configureSyncE2E } from './CanonicalContent.js';
 import { decodeE2EKey, E2ECodec, e2eKeyPath, readE2EKey } from './E2ECodec.js';
 
+/**
+ * Whether this device has asked for end-to-end encryption, by setting or by a
+ * key in the environment. True even when the key turns out to be unusable:
+ * callers that must never send plaintext key off this, not off a working codec.
+ */
+export function syncE2ERequested(settings: { CLAUDE_MEM_CLOUD_SYNC_E2E?: string }): boolean {
+  if ((settings.CLAUDE_MEM_CLOUD_SYNC_E2E ?? '').trim().toLowerCase() === 'true') return true;
+  return (process.env.CLAUDE_MEM_CLOUD_SYNC_E2E_KEY ?? '').trim() !== '';
+}
+
 export function configureSyncE2EFromSettings(
   settings: { CLAUDE_MEM_CLOUD_SYNC_E2E?: string },
   keyPath = e2eKeyPath(),
@@ -18,7 +28,7 @@ export function configureSyncE2EFromSettings(
   // which setup scripts cannot see) turns E2E on by itself: a device that holds
   // the key must never push plaintext.
   const envKey = (process.env.CLAUDE_MEM_CLOUD_SYNC_E2E_KEY ?? '').trim();
-  if ((settings.CLAUDE_MEM_CLOUD_SYNC_E2E ?? '').trim().toLowerCase() !== 'true' && !envKey) return true;
+  if (!syncE2ERequested(settings)) return true;
   try {
     const key = readE2EKey(keyPath) ?? (envKey ? decodeE2EKey(envKey) : null);
     if (!key) {
