@@ -48,7 +48,7 @@ import { logger } from '../../utils/logger.js';
 import { updateSettingsDocument } from '../../shared/settings-document.js';
 import { SettingsDefaultsManager, type SettingsDefaults } from '../../shared/SettingsDefaultsManager.js';
 import { USER_SETTINGS_PATH } from '../../shared/paths.js';
-import { isSharedWorkList, sharedWorkListSql } from '../work-view/shared-records.mjs';
+import { isSharedWorkList, outboxSharedWorkListSql, sharedWorkListSql } from '../work-view/shared-records.mjs';
 import {
   assertCanonicalDecimal,
   buildContentOperation,
@@ -1092,12 +1092,17 @@ export class CloudSync {
     return this.countPending('work_state_entries') > 0
       || this.recovery.hasSelectedWorkState()
       || this.db.prepare(`SELECT 1 FROM sync_content_outbox WHERE kind = 'work_state'
-        AND ${this.sharedWorkAllowedSql("json_extract(body, '$.payload.list_name')")} LIMIT 1`).get() !== null;
+        AND ${this.outboxSharedWorkAllowedSql('body', 'origin_local_id')} LIMIT 1`).get() !== null;
   }
 
   /** Consumer-first rollout: keep previously queued internal records durable but unsent while disabled. */
   private sharedWorkAllowedSql(listExpression: string): string {
     return this.sharedWorkWritesEnabled ? '1' : `NOT ${sharedWorkListSql(listExpression)}`;
+  }
+
+  /** The same gate for a frozen work_state body: its list name is read the way SyncQueueEvidence reads it. */
+  private outboxSharedWorkAllowedSql(body: string, localId: string): string {
+    return this.sharedWorkWritesEnabled ? '1' : `NOT (${outboxSharedWorkListSql(body, localId)})`;
   }
 
   /**
@@ -1350,7 +1355,7 @@ export class CloudSync {
     return this.db.prepare(`
       SELECT o.body, o.operation_sha256 FROM sync_content_outbox o
       WHERE o.kind = ? AND ${eligible}
-        AND (o.kind != 'work_state' OR ${this.sharedWorkAllowedSql("CASE WHEN json_valid(o.body) THEN json_extract(o.body, '$.payload.list_name') END")})
+        AND (o.kind != 'work_state' OR ${this.outboxSharedWorkAllowedSql('o.body', 'o.origin_local_id')})
       ORDER BY o.deleted DESC, ${prerequisite} o.id LIMIT ?
     `).all(kind, ...(this.blockedMutationScope
       ? [JSON.stringify(this.blockedMutationScope.mutation), this.blockedMutationScope.rev] : []),

@@ -14,6 +14,14 @@ export const isSharedWorkList = value => typeof value === 'string' && /^__my_wor
 // matches letters, which would reserve authored names like v1draft:notes.
 export const sharedWorkListSql = expression => `(COALESCE(${expression}, '') GLOB '__my_work_v[0-9]*:*'
   AND substr(${expression}, 12, instr(substr(${expression}, 12), ':') - 1) NOT GLOB '*[^0-9]*')`;
+// A work_state outbox row's list name, for the shared-work gate. A sealed body has no readable list name: it
+// belongs to the live entry with the same id (a list name never changes for an id), and a sealed row with no entry
+// is treated as shared so it is never uploaded by guess. The queue count and the uploader both use this one rule.
+export const outboxSharedWorkListSql = (body, localId) => `CASE
+  WHEN json_valid(${body}) AND COALESCE(json_extract(${body}, '$.payload.alg') = 'cmem-e2e-v1', 0)
+    THEN COALESCE((SELECT ${sharedWorkListSql('w.list_name')} FROM work_state_entries w WHERE w.id = CAST(${localId} AS INTEGER)), 1)
+  ELSE ${sharedWorkListSql(`CASE WHEN json_valid(${body}) THEN json_extract(${body}, '$.payload.list_name') END`)}
+END`;
 export const sharedRecordKey = (kind, key) => canonicalJson([kind, key]);
 export const sharedValueHash = (kind, key, value, deleted = false) => sha256Base64Url(canonicalJson({ kind, key, value: deleted ? null : value, deleted }));
 

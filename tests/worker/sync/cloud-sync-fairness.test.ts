@@ -5,7 +5,8 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { SessionStore } from '../../../src/services/sqlite/SessionStore.js';
 import { CloudSync, type CloudSyncOptions, type CloudSyncSettingKeys } from '../../../src/services/sync/CloudSync.js';
-import { buildContentOperation, sha256Base64Url, type CanonicalContentBody, type CanonicalMutation, type CanonicalWireOp } from '../../../src/services/sync/CanonicalContent.js';
+import { buildContentOperation, configureSyncE2E, sha256Base64Url, type CanonicalContentBody, type CanonicalMutation, type CanonicalWireOp } from '../../../src/services/sync/CanonicalContent.js';
+import { E2ECodec, generateE2EKey } from '../../../src/services/sync/E2ECodec.js';
 import { SyncApply } from '../../../src/services/sync/SyncApply.js';
 import { decodeChanges } from '../../../src/services/sync/SyncClient.js';
 import { readSyncQueueInventory } from '../../../src/services/sync/SyncQueueEvidence.js';
@@ -63,6 +64,7 @@ describe('CloudSync page fairness', () => {
   });
 
   afterEach(() => {
+    configureSyncE2E(null);
     syncs.forEach(sync => sync.stop());
     syncs.length = 0;
     db.close();
@@ -230,6 +232,38 @@ describe('CloudSync page fairness', () => {
     expect(workState.map(body => body.payload?.list_name)).toEqual(['release']);
     expect(db.query('SELECT body, operation_sha256 FROM sync_content_outbox').all()).toEqual([held]);
     expect(db.query('SELECT synced_at FROM work_state_entries WHERE id = ?').get(reserved)).toEqual({ synced_at: null });
+    expect(sync.status().lastError).toBeNull();
+  });
+
+  it('holds a sealed shared work_state row and sends a sealed private one when shared writes are off', async () => {
+    configureSyncE2E(new E2ECodec(generateE2EKey()));
+    const sharedId = store.appendWorkStateEntry({ project: 'project', listName: '__my_work_v1:request', fields: { task: 'held' }, createdAtEpoch: EPOCH });
+    const privateId = store.appendWorkStateEntry({ project: 'project', listName: 'release', fields: { task: 'sent' }, createdAtEpoch: EPOCH });
+    const sharedOp = buildContentOperation({
+      kind: 'work_state', originDeviceId: DEVICE, originLocalId: String(sharedId), entityRev: '1',
+      payload: { project: 'project', list_name: '__my_work_v1:request', fields: { task: 'held' }, created_at: ISO, created_at_epoch: String(EPOCH) },
+    });
+    const privateOp = buildContentOperation({
+      kind: 'work_state', originDeviceId: DEVICE, originLocalId: String(privateId), entityRev: '1',
+      payload: { project: 'project', list_name: 'release', fields: { task: 'sent' }, created_at: ISO, created_at_epoch: String(EPOCH) },
+    });
+    // Sealed on disk and on the wire: the list name is not readable in either body.
+    expect(JSON.parse(sharedOp.body).payload).toMatchObject({ alg: 'cmem-e2e-v1' });
+    expect(JSON.parse(privateOp.body).payload).toMatchObject({ alg: 'cmem-e2e-v1' });
+    freeze(sharedOp);
+    freeze(privateOp);
+
+    const endpoint = hub();
+    const sync = syncFor(endpoint.fetchImpl);
+    const queue = readSyncQueueInventory(db, { deviceId: DEVICE, sharedWorkWritesEnabled: false, workStateSupported: true });
+    expect(queue.kinds.work_state).toMatchObject({ frozenPending: 2, eligiblePending: 1, heldPending: 1, heldSharedState: 1 });
+
+    await sync.flush();
+
+    const workState = endpoint.pages.flatMap(page => page.bodies).filter(body => body.kind === 'work_state');
+    expect(workState.map(body => body.origin_local_id)).toEqual([String(privateId)]);
+    expect(db.query('SELECT operation_sha256 FROM sync_content_outbox').all()).toEqual([{ operation_sha256: sharedOp.operation_sha256 }]);
+    expect(db.query('SELECT synced_at FROM work_state_entries WHERE id = ?').get(sharedId)).toEqual({ synced_at: null });
     expect(sync.status().lastError).toBeNull();
   });
 

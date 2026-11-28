@@ -3,7 +3,7 @@ import type { Database } from 'bun:sqlite';
 import type { Worker } from 'node:worker_threads';
 import type { ContentKind } from './CanonicalContent.js';
 import { createWorkViewReadWorker } from '../work-view/WorkViewReadWorkerClient.js';
-import { sharedWorkListSql } from '../work-view/shared-records.mjs';
+import { outboxSharedWorkListSql, sharedWorkListSql } from '../work-view/shared-records.mjs';
 import { affectedByMutationSql, FROZEN_SCOPE, HEAD_MUTATION_SQL, mutationPrerequisiteSql, nativeScope, PENDING_MUTATIONS_SQL } from './SyncScheduling.js';
 
 export interface SyncQueueFlags {
@@ -82,12 +82,11 @@ export function readSyncQueueInventory(db: Database, flags: SyncQueueFlags): Syn
             (SELECT origin_local_id, entity_rev FROM sync_content_outbox WHERE kind = ?)
       `).get(kind) as Aggregate;
       // Null list names (including tombstones without payloads) use the existing uploader policy.
-      // With E2E the payload is a sealed envelope, so list_name is unreadable here. Treat such a
-      // row as shared (held unless shared work is enabled): guessing "not shared" would report a
-      // private My Work row as eligible.
+      // A sealed body has no readable list name: outboxSharedWorkListSql takes it from the live entry
+      // with the same id, and treats a sealed row without one as shared. The uploader (CloudSync
+      // frozenPage) uses the same helper, so the count and the send agree.
       const frozenShared = kind === 'work_state'
-        ? `(${sharedWorkListSql("CASE WHEN json_valid(o.body) THEN json_extract(o.body, '$.payload.list_name') END")}
-          OR (json_valid(o.body) AND COALESCE(json_extract(o.body, '$.payload.alg') = 'cmem-e2e-v1', 0)))` : '0';
+        ? outboxSharedWorkListSql('o.body', 'o.origin_local_id') : '0';
       const frozenHeld = `(EXISTS (SELECT 1 FROM ${PENDING_MUTATIONS_SQL} m WHERE
         ${affectedByMutationSql(FROZEN_SCOPE, deviceSql)} AND NOT ${mutationPrerequisiteSql(FROZEN_SCOPE, deviceSql)})
         AND NOT EXISTS (SELECT 1 FROM ${HEAD_MUTATION_SQL} m WHERE ${mutationPrerequisiteSql(FROZEN_SCOPE, deviceSql)}))`;

@@ -72,16 +72,24 @@ it('counts distinct native revisions, frozen rows, and true queue ages without c
   expect(readSyncQueueInventory(db, enabled).kinds.work_state.eligiblePending).toBe(4);
 });
 
-it('counts a sealed work_state row as shared so a disabled shared-work write holds it', () => {
+it('reads a sealed work_state row\'s list from its live entry, so the count matches the uploader', () => {
   const db = fixture();
   db.exec(`INSERT INTO work_state_entries(id,sync_rev,synced_at,origin_device_id,list_name,created_at_epoch)
-    VALUES (1,'1',NULL,NULL,'ordinary',60)`);
+    VALUES (1,'1',NULL,NULL,'__my_work_v1:request',60), (2,'1',NULL,NULL,'release',61)`);
   sealedFrozen(db, 'work_state', '1', '1', 1000);
+  sealedFrozen(db, 'work_state', '2', '1', 1100);
   const held = readSyncQueueInventory(db, { ...enabled, sharedWorkWritesEnabled: false });
-  expect(held.kinds.work_state).toMatchObject({ nativePending: 0, frozenPending: 1, eligiblePending: 0,
+  expect(held.kinds.work_state).toMatchObject({ nativePending: 0, frozenPending: 2, eligiblePending: 1,
     heldPending: 1, heldSharedState: 1 });
-  expect(readSyncQueueInventory(db, enabled).kinds.work_state).toMatchObject({ frozenPending: 1,
-    eligiblePending: 1, heldSharedState: 0 });
+  expect(readSyncQueueInventory(db, enabled).kinds.work_state).toMatchObject({ frozenPending: 2,
+    eligiblePending: 2, heldSharedState: 0 });
+});
+
+it('treats a sealed work_state row with no live entry as shared, never as uploadable', () => {
+  const db = fixture();
+  sealedFrozen(db, 'work_state', '99', '1', 1000);
+  expect(readSyncQueueInventory(db, { ...enabled, sharedWorkWritesEnabled: false }).kinds.work_state)
+    .toMatchObject({ frozenPending: 1, eligiblePending: 0, heldPending: 1, heldSharedState: 1 });
 });
 
 it('returns unknown for in-memory and closed readers and collapses pending reads', async () => {
