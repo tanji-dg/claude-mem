@@ -92,16 +92,15 @@ async function sessionStart(platform = 'claude-code', sessionSource?: 'resume') 
 const docs = 'https://docs.claude-mem.ai/telemetry';
 
 describe('marketplace first-session telemetry disclosure', () => {
-  it('shows what is sent and how to opt out once, in the user field only, without recording consent', async () => {
+  it('says telemetry is off by default and how to opt in once, in the user field only, without recording consent', async () => {
     const first = await sessionStart();
     const wire = claudeCodeAdapter.formatOutput(first) as Record<string, unknown>;
     expect(wire.systemMessage).toContain(docs);
-    expect(first.systemMessage).toContain('redacted error messages and stack traces');
-    expect(first.systemMessage).toContain('npx claude-mem telemetry disable');
-    expect(first.systemMessage).toContain('DO_NOT_TRACK=1');
-    expect(first.systemMessage).toContain('CLAUDE_MEM_TELEMETRY=0');
+    expect(first.systemMessage).toContain('Telemetry is off by default in this fork');
+    expect(first.systemMessage).toContain('npx claude-mem telemetry enable');
+    expect(first.systemMessage).toContain('CLAUDE_MEM_TELEMETRY=1');
     expect(first.hookSpecificOutput?.additionalContext).toBe('context from worker');
-    expect(resolveTelemetryConsent(process.env, loadTelemetryConfig())).toBe(true);
+    expect(resolveTelemetryConsent(process.env, loadTelemetryConfig())).toBe(false);
     expect(loadTelemetryConfig()?.enabled).toBeUndefined();
     expect(loadTelemetryConfig()?.installId).toBe('');
     expect((await sessionStart()).systemMessage).toBeUndefined();

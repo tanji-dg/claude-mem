@@ -49,7 +49,8 @@ export type TelemetryConsentExplanation = {
  * 1. DO_NOT_TRACK set (truthy) -> always off
  * 2. CLAUDE_MEM_TELEMETRY env: '0'/'false'/'off' -> off, '1'/'true'/'on' -> on
  * 3. telemetry.json config: enabled === true -> on, enabled === false -> off
- * 4. Default: on (opt-out — anonymous events only; see docs.claude-mem.ai/telemetry)
+ * 4. Default: off in this fork (opt-in — nothing is sent without a recorded or
+ *    environment consent)
  */
 export function explainTelemetryConsent(
   env: NodeJS.ProcessEnv,
@@ -68,7 +69,7 @@ export function explainTelemetryConsent(
   if (config?.enabled === true) return { enabled: true, source: 'config' };
   if (config?.enabled === false) return { enabled: false, source: 'config' };
 
-  return { enabled: true, source: 'default' };
+  return { enabled: false, source: 'default' };
 }
 
 /**
@@ -165,7 +166,7 @@ export function saveTelemetryConfig(config: TelemetryConfig): void {
 export function consumeTelemetryNotice(): string | null {
   const eligible = (config: TelemetryConfig | null): boolean => {
     const consent = explainTelemetryConsent(process.env, config);
-    return consent.enabled && consent.source === 'default' && !config?.noticeShownAt;
+    return consent.source === 'default' && !config?.noticeShownAt;
   };
   if (!eligible(loadTelemetryConfig())) return null;
 
@@ -189,8 +190,8 @@ export function consumeTelemetryNotice(): string | null {
       error instanceof Error ? error : new Error(String(error)));
     if (!eligible(loadTelemetryConfig())) return null;
   }
-  return '[claude-mem] Telemetry is on by default: anonymous feature-usage, performance and token-count statistics, plus redacted error messages and stack traces. '
-    + 'Turn it off: npx claude-mem telemetry disable, DO_NOT_TRACK=1, or CLAUDE_MEM_TELEMETRY=0. '
+  return '[claude-mem] Telemetry is off by default in this fork: nothing is sent unless you turn it on. '
+    + 'Turn it on: npx claude-mem telemetry enable or CLAUDE_MEM_TELEMETRY=1. '
     + 'Details: https://docs.claude-mem.ai/telemetry';
 }
 

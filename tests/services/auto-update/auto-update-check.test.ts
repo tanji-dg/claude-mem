@@ -3389,9 +3389,9 @@ describe('auto-update settings', () => {
     return settingsPath;
   };
 
-  it('ships on, with the release-switch URL left to the code', () => {
+  it('ships off in this fork, with the release-switch URL left to the code', () => {
     expect(SettingsDefaultsManager.getAllDefaults()).toMatchObject({
-      CLAUDE_MEM_AUTO_UPDATE: 'true',
+      CLAUDE_MEM_AUTO_UPDATE: 'false',
       CLAUDE_MEM_AUTO_UPDATE_PROMOTED_RELEASE_URL: '',
     });
   });
@@ -3410,7 +3410,7 @@ describe('auto-update settings', () => {
 
   it('reads a missing settings.json as the defaults, and writes nothing', () => {
     const settingsPath = path.join(tempDir, 'missing', 'settings.json');
-    expect(readAutoUpdateSettings(settingsPath, {})).toEqual(SHIPPED_SETTINGS);
+    expect(readAutoUpdateSettings(settingsPath, {})).toEqual({ ...SHIPPED_SETTINGS, CLAUDE_MEM_AUTO_UPDATE: 'false' });
     expect(existsSync(settingsPath)).toBe(false);
   });
 
@@ -3432,11 +3432,11 @@ describe('auto-update settings', () => {
       // Any value but true in either place leaves it off, named as it is.
       ['off', 'true', 'off'],
       ['true', 'off', 'off'],
-      // Both on, or on where the other has nothing: on.
+      // Both on, or on where the other has nothing: on, unless the missing one is the fork's off default.
       ['true', 'true', 'true'],
-      [undefined, 'true', 'true'],
+      [undefined, 'true', 'false'],
       ['true', undefined, 'true'],
-      [undefined, undefined, 'true'],
+      [undefined, undefined, 'false'],
     ];
     rows.forEach(([saved, fromEnv, expected], index) => {
       const settingsPath = settingsFile(`env-and-file-${index}`, JSON.stringify(saved === undefined ? {} : { CLAUDE_MEM_AUTO_UPDATE: saved }));
@@ -3474,7 +3474,10 @@ describe('auto-update settings', () => {
     const env = { CLAUDE_MEM_AUTO_UPDATE_PROMOTED_RELEASE_URL: RELEASE_URL_FROM_THE_ENVIRONMENT };
     const sandboxSwitch = 'file:///sandbox/promoted-release.json';
     // [what settings.json saves, the URL the check fetches]
-    const rows: Array<[Record<string, string>, string]> = [[{}, DEFAULT_PROMOTED_RELEASE_URL], [{ CLAUDE_MEM_AUTO_UPDATE_PROMOTED_RELEASE_URL: sandboxSwitch }, sandboxSwitch]];
+    const rows: Array<[Record<string, string>, string]> = [
+      [{ CLAUDE_MEM_AUTO_UPDATE: 'true' }, DEFAULT_PROMOTED_RELEASE_URL],
+      [{ CLAUDE_MEM_AUTO_UPDATE: 'true', CLAUDE_MEM_AUTO_UPDATE_PROMOTED_RELEASE_URL: sandboxSwitch }, sandboxSwitch],
+    ];
     for (const [index, [saved, fetched]] of rows.entries()) {
       const settingsPath = settingsFile(`release-url-fetched-${index}`, JSON.stringify(saved));
       const checkHarness = buildCheckHarness({ responses: { [sandboxSwitch]: json({ schemaVersion: 1, promotedVersion: INSTALLED }) } });
@@ -3513,7 +3516,10 @@ describe('auto-update settings', () => {
     const sandboxSwitch = 'file:///sandbox/promoted-release.json';
     try {
       // [what settings.json saves, the URL each reader reads]
-      const rows: Array<[Record<string, string>, string]> = [[{ CLAUDE_MEM_AUTO_UPDATE_PROMOTED_RELEASE_URL: sandboxSwitch }, sandboxSwitch], [{}, '']];
+      const rows: Array<[Record<string, string>, string]> = [
+        [{ CLAUDE_MEM_AUTO_UPDATE: 'true', CLAUDE_MEM_AUTO_UPDATE_PROMOTED_RELEASE_URL: sandboxSwitch }, sandboxSwitch],
+        [{ CLAUDE_MEM_AUTO_UPDATE: 'true' }, ''],
+      ];
       for (const [saved, expected] of rows) {
         writeFileSync(USER_SETTINGS_PATH, JSON.stringify(saved));
         const reads = {
@@ -3608,8 +3614,8 @@ describe('auto-update settings', () => {
       process.env.CLAUDE_MEM_DATA_DIR = savedDataDir;
     }
     // The settings manager cannot finish CLAUDE_MEM_DATA_DIR (its .trim() throws on a
-    // number), and its catch-all returns every default: auto-update on.
-    expect(settingsManagerValue).toBe('true');
+    // number), and its catch-all returns every default: auto-update off.
+    expect(settingsManagerValue).toBe('false');
 
     expect(settings.CLAUDE_MEM_AUTO_UPDATE).toBe('false');
     const checkHarness = buildCheckHarness();
@@ -3620,10 +3626,10 @@ describe('auto-update settings', () => {
   });
 
   it('throws, naming the file, when settings.json exists but cannot be read as settings', () => {
-    // Each of these reads as all defaults through loadFromFile, which would turn the updater back on.
+    // Each of these would fall back to the defaults through loadFromFile instead of failing here.
     for (const [name, contents] of [['not-json', '{"CLAUDE_MEM_AUTO_UPDATE": "false"'], ['trailing-comma', '{"CLAUDE_MEM_AUTO_UPDATE": "false",}'], ['array', '[]'], ['null', 'null']]) {
       const settingsPath = settingsFile(`unreadable-${name}`, contents);
-      expect(SettingsDefaultsManager.loadFromFile(settingsPath).CLAUDE_MEM_AUTO_UPDATE).toBe('true');
+      expect(SettingsDefaultsManager.loadFromFile(settingsPath).CLAUDE_MEM_AUTO_UPDATE).toBe('false');
       expect(() => readAutoUpdateSettings(settingsPath, {})).toThrow(`${settingsPath} exists but cannot be read as settings`);
     }
     // A path that cannot be read at all: a directory where the file should be.
@@ -3636,7 +3642,7 @@ describe('auto-update settings', () => {
     // Empty, whitespace only, and a byte order mark alone: no saved value to lose, so the defaults, with the env over them.
     for (const [name, contents] of [['empty', ''], ['whitespace', ' \n\t\n'], ['bom', '﻿']]) {
       const settingsPath = settingsFile(`empty-${name}`, contents);
-      expect(readAutoUpdateSettings(settingsPath, {})).toEqual(SHIPPED_SETTINGS);
+      expect(readAutoUpdateSettings(settingsPath, {})).toEqual({ ...SHIPPED_SETTINGS, CLAUDE_MEM_AUTO_UPDATE: 'false' });
       expect(readAutoUpdateSettings(settingsPath, { CLAUDE_MEM_AUTO_UPDATE: 'false' }).CLAUDE_MEM_AUTO_UPDATE).toBe('false');
       // Nothing is written.
       expect(readFileSync(settingsPath, 'utf-8')).toBe(contents);

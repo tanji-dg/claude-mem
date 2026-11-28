@@ -1,8 +1,8 @@
 /**
  * `npx claude-mem telemetry [status|enable|disable]` — manage anonymous usage
- * analytics. Telemetry is ON by default (opt-out): anonymous events only,
- * identified by a random install UUID. Turn it off anytime with
- * `telemetry disable`, CLAUDE_MEM_TELEMETRY=0, or DO_NOT_TRACK=1.
+ * analytics. Telemetry is OFF by default in this fork (opt-in): nothing is
+ * sent unless you enable it, and events are identified only by a random
+ * install UUID. Turn it on with `telemetry enable` or CLAUDE_MEM_TELEMETRY=1.
  *
  * Full privacy documentation: https://docs.claude-mem.ai/telemetry
  */
@@ -128,7 +128,7 @@ const SOURCE_LABELS: Record<TelemetryConsentSource, string> = {
   DO_NOT_TRACK: 'DO_NOT_TRACK environment variable',
   env: 'CLAUDE_MEM_TELEMETRY environment variable',
   config: 'telemetry.json config file',
-  default: 'default (on — no opt-out recorded)',
+  default: 'default (off in this fork — no consent recorded)',
 };
 
 function printTelemetryUsage(): void {

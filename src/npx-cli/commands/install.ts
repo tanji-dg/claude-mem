@@ -2680,12 +2680,13 @@ export async function promptEmailOptIn(version: string): Promise<void> {
 }
 
 /**
- * Final step of the install flow: tell the user telemetry is on by default
- * (opt-out) and let them decide. Asked ONCE — a telemetry.json with a recorded
- * enabled decision means the user already chose, and we never re-nag. An
- * installId-only config (written by the worker's ID bootstrap) does NOT count
- * as a decision. Respects DO_NOT_TRACK (skip entirely: they already answered),
- * CI, and non-TTY. See docs/public/telemetry.mdx for what is/isn't collected.
+ * Final step of the install flow: tell the user telemetry is off by default in
+ * this fork (opt-in) and let them decide. Asked ONCE — a telemetry.json with a
+ * recorded enabled decision means the user already chose, and we never re-nag.
+ * An installId-only config (written by the worker's ID bootstrap) does NOT
+ * count as a decision. Respects DO_NOT_TRACK (skip entirely: they already
+ * answered), CI, and non-TTY. See docs/public/telemetry.mdx for what is/isn't
+ * collected.
  */
 async function promptTelemetryOptIn(): Promise<void> {
   if (!isInteractive) return;
@@ -2700,8 +2701,8 @@ async function promptTelemetryOptIn(): Promise<void> {
     + 'Details: https://docs.claude-mem.ai/telemetry · Change anytime: claude-mem telemetry disable',
   ));
   const consent = await p.confirm({
-    message: 'Share anonymized usage data with CMEM? It is on by default and helps us make the product better.',
-    initialValue: true,
+    message: 'Share anonymized usage data with CMEM? It is off by default in this fork; turning it on helps us make the product better.',
+    initialValue: false,
   });
   if (p.isCancel(consent)) return;
 
