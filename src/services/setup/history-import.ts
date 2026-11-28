@@ -15,9 +15,24 @@
 
 import type { Database } from 'bun:sqlite';
 import { HISTORY_IMPORT_BATCH, historyImportRunning, type HistoryImportRunState } from '../../shared/setup-funnel.js';
+import { SettingsDefaultsManager } from '../../shared/SettingsDefaultsManager.js';
 import { logger } from '../../utils/logger.js';
+import { syncE2ERequested } from '../sync/e2e-setup.js';
 
 export { HISTORY_IMPORT_BATCH };
+
+/** End-to-end sync keeps the sync credential and the plaintext memories off cmem.ai. */
+export const E2E_HISTORY_IMPORT_REFUSAL = 'Bringing your memory to cmem.ai is unavailable on this device because end-to-end encryption is on: it would send your sync credential and unsealed memories to cmem.ai.';
+
+/**
+ * The setup token the import signs with, re-read for every start from this machine's settings. Under end-to-end sync
+ * it refuses before a run is made, so nothing reaches cmem.ai. The caller turns the sentence into its answer.
+ */
+export function historyImportToken(settingsPath: string): string | null {
+  const settings = SettingsDefaultsManager.loadFromFile(settingsPath, true, { readOnly: true });
+  if (syncE2ERequested(settings)) throw new Error(E2E_HISTORY_IMPORT_REFUSAL);
+  return settings.CLAUDE_MEM_CLOUD_SYNC_TOKEN?.trim() || null;
+}
 
 export interface SetupHistoryCounts { projects: number; sessions: number; observations: number }
 

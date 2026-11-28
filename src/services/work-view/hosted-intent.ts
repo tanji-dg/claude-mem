@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { OwnerPrompt } from '../prompt-import/index.js';
 import { getOrCreateIntentCredentials, intentCredentialHeaders, readIntentCredentials } from '../../shared/intent-credentials.js';
+import { SettingsDefaultsManager } from '../../shared/SettingsDefaultsManager.js';
+import { syncE2ERequested } from '../sync/e2e-setup.js';
 import { groupIdFor, readConversationProjects, readGoals, readLedger, writeJsonAtomic, type LedgerDatabase } from './request-groups.mjs';
 import { projectRoot } from './session-project.mjs';
 import { readFocusAreas } from './data-source.mjs';
@@ -18,6 +20,9 @@ export { INTENT_MAX_UPLOAD_BYTES };
 /** claude-mem-pro's /api/pro/intent route sets Vercel's `maxDuration = 300` for GET and POST, so no preflight answer can
  * arrive after this. It is that provider limit, not a measured latency: the GET has no production traffic to measure yet. */
 export const INTENT_PREFLIGHT_TIMEOUT_MS = 300_000;
+
+/** End-to-end sync keeps the sync credential and prompts off cmem.ai. */
+export const E2E_HOSTED_NOTICE = 'Automatic organization is off on this device because end-to-end encryption is on: it would send your prompts and sync credential to cmem.ai. Your setup continues locally.';
 
 const text = z.string().min(1).refine(value => value.trim().length > 0, 'Must contain text.');
 const minute = text.regex(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
@@ -50,6 +55,19 @@ export class HostedTooLargeError extends Error {
   readonly code = 'hosted-too-large';
   readonly sent = false;
   constructor(message: string) { super(message); }
+}
+
+/**
+ * The account the hosted extraction signs in with, re-read for every send from this machine's settings. Under
+ * end-to-end sync it refuses before any request: the sync credential would reach cmem.ai and the prompts would leave
+ * this machine unsealed. The refusal is a HostedUnavailableError, so setup finishes locally with the reason.
+ */
+export function hostedIntentCredentials(settingsPath: string): { token: string; userId: string } {
+  const settings = SettingsDefaultsManager.loadFromFile(settingsPath, true, { readOnly: true });
+  if (syncE2ERequested(settings)) {
+    throw Object.assign(new HostedUnavailableError(E2E_HOSTED_NOTICE, 0, false), { hostedNotice: E2E_HOSTED_NOTICE });
+  }
+  return { token: settings.CLAUDE_MEM_CLOUD_SYNC_TOKEN?.trim() ?? '', userId: settings.CLAUDE_MEM_CLOUD_SYNC_USER_ID?.trim() ?? '' };
 }
 /** Retry-After is either delay-seconds or an HTTP date (every form starts with the day name). Returns an epoch ms deadline,
  * `now` when the wait has already elapsed, or null when absent or unreadable. */

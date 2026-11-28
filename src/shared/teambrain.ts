@@ -19,6 +19,7 @@ import { paths } from './paths.js';
 import { clipUtf16, relayedBlock, relayedLine } from './relayed-text.js';
 import type { SettingsDefaults } from './SettingsDefaultsManager.js';
 import { logger } from '../utils/logger.js';
+import { syncE2ERequested } from '../services/sync/e2e-setup.js';
 
 /** The server caps the brief at this many characters; the client holds it to that many UTF-16 units, the unit the context budget counts. */
 export const TEAM_BRIEF_MAX_CHARS = 2_500;
@@ -42,7 +43,7 @@ export const TEAM_BRIEF_RESERVE_CHARS =
 
 export type TeamBrainSettings = Pick<
   SettingsDefaults,
-  'CLAUDE_MEM_TEAMBRAIN_URL' | 'CLAUDE_MEM_TEAMBRAIN_TEAM_ID' | 'CLAUDE_MEM_CLOUD_SYNC_TOKEN' | 'CLAUDE_MEM_CLOUD_SYNC_USER_ID'
+  'CLAUDE_MEM_TEAMBRAIN_URL' | 'CLAUDE_MEM_TEAMBRAIN_TEAM_ID' | 'CLAUDE_MEM_CLOUD_SYNC_TOKEN' | 'CLAUDE_MEM_CLOUD_SYNC_USER_ID' | 'CLAUDE_MEM_CLOUD_SYNC_E2E'
 >;
 
 export interface TeamBrainConnection {
@@ -52,12 +53,22 @@ export interface TeamBrainConnection {
   syncUserId: string;
   /** The team this install joined; '' when none is recorded. */
   teamId: string;
+  /** Set when end-to-end sync is requested: no credential is kept, and every call refuses with the reason. */
+  e2eSync?: true;
 }
+
+/** The sentence every refused call carries under end-to-end sync. */
+export const TEAMBRAIN_E2E_REFUSAL = 'TeamBrain is unavailable on this device because end-to-end encryption is on: its requests would send your cloud sync credential to the TeamBrain server.';
 
 /** TeamBrain is on exactly when CLAUDE_MEM_TEAMBRAIN_URL is set. Null means off. */
 export function teamBrainConnection(settings: Partial<TeamBrainSettings>): TeamBrainConnection | null {
   const teambrainUrl = String(settings.CLAUDE_MEM_TEAMBRAIN_URL ?? '').trim().replace(/\/+$/, '');
   if (!teambrainUrl) return null;
+  // Read here, where the connection is built (per HTTP request, CLI call or hook): under end-to-end sync the
+  // connection keeps no token at all, so even a caller that skipped callTeamBrain cannot send it.
+  if (syncE2ERequested(settings)) {
+    return { teambrainUrl, syncToken: '', syncUserId: '', teamId: String(settings.CLAUDE_MEM_TEAMBRAIN_TEAM_ID ?? '').trim(), e2eSync: true };
+  }
   return {
     teambrainUrl,
     syncToken: String(settings.CLAUDE_MEM_CLOUD_SYNC_TOKEN ?? '').trim(),
@@ -102,6 +113,7 @@ export function teamBrainUrlProblem(url: URL, env: NodeJS.ProcessEnv = process.e
 }
 
 export type TeamBrainFailureKind =
+  | 'e2e_sync'
   | 'no_credentials'
   | 'bad_url'
   | 'timeout'
@@ -240,6 +252,8 @@ async function callTeamBrain(
   request: { method: 'GET' | 'POST'; path: string; body?: JsonObject },
   timeoutMs: number,
 ): Promise<CallResult> {
+  // teamBrainConnection refuses under end-to-end sync and keeps no token; this names the reason for that connection.
+  if (connection.e2eSync) return failure('e2e_sync', TEAMBRAIN_E2E_REFUSAL);
   if (!connection.syncToken || !connection.syncUserId) {
     return failure('no_credentials', 'this install has no cloud sync credentials to sign TeamBrain requests with (run: npx claude-mem teambrain join <invite-link>)');
   }

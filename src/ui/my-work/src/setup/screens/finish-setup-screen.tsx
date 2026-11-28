@@ -92,14 +92,24 @@ function ImportReceipt({ result }: { result: HistoryImportProgress | null }) {
   )
 }
 
-function HistoryPanel({ history, status, result, stopping, onImport, onStop }: {
+function HistoryPanel({ history, status, result, stopping, unavailableReason, onImport, onStop }: {
   history: SetupHistory; status: HistoryImportStatus; result: HistoryImportProgress | null
   /** A Stop sent from here (a run found running after a reload) is on its way. */
   stopping: boolean
+  /** Why an upload cannot start here (end-to-end sync); null when it can. */
+  unavailableReason: string | null
   onImport: () => void; onStop: () => void
 }) {
   const { t } = useI18n()
   const [permission, setPermission] = useState(false)
+  if (unavailableReason) {
+    return (
+      <section className="panel is-memory history-panel" aria-labelledby="history-title">
+        <h2 id="history-title">{t('Bring your existing memory')}</h2>
+        <p className="setup-hint" role="status"><InfoIcon aria-hidden="true" />{t(unavailableReason)}</p>
+      </section>
+    )
+  }
   return (
     <section className="panel is-memory history-panel" aria-labelledby="history-title">
       <h2 id="history-title">{t('Bring your existing memory')}</h2>
@@ -137,7 +147,7 @@ function HistoryPanel({ history, status, result, stopping, onImport, onStop }: {
  * Step 6 (PROTO #route-finish-setup). Tools the install step connected are listed as connected; the others can be
  * added with a tick (E8). Detected tools come pre-ticked; the import panel shows only when there is history to import.
  */
-export function FinishSetupScreen({ branch, tools, selected, onSelect, history, importStatus, importResult, stoppingImport, onImport, onStopImport, back, onContinue }: {
+export function FinishSetupScreen({ branch, tools, selected, onSelect, history, importStatus, importResult, importUnavailableReason, stoppingImport, onImport, onStopImport, back, onContinue }: {
   branch: MemoryBranch
   tools: SetupTool[]
   selected: string[]
@@ -145,6 +155,8 @@ export function FinishSetupScreen({ branch, tools, selected, onSelect, history, 
   history: SetupHistory | null
   importStatus: HistoryImportStatus
   importResult: HistoryImportProgress | null
+  /** Why the history upload cannot start here (end-to-end sync); null when it can. */
+  importUnavailableReason?: string | null
   /** The person pressed Stop import and the worker has not answered yet. */
   stoppingImport: boolean
   onImport: () => void
@@ -211,7 +223,8 @@ export function FinishSetupScreen({ branch, tools, selected, onSelect, history, 
               </div>
             )}
           </div>
-          {history && <HistoryPanel history={history} status={importStatus} result={importResult} stopping={stoppingImport} onImport={onImport} onStop={onStopImport} />}
+          {history && <HistoryPanel history={history} status={importStatus} result={importResult} stopping={stoppingImport}
+            unavailableReason={importUnavailableReason ?? null} onImport={onImport} onStop={onStopImport} />}
         </div>
         <SetupActions back={back}>
           <SetupButton type="submit">{t('Finish setup')} <ArrowRightIcon aria-hidden="true" /></SetupButton>

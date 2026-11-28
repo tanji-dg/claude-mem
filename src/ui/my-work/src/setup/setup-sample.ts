@@ -124,6 +124,7 @@ function sampleData(newInstall: boolean, waitingForAgent: boolean, fail: SampleF
     detectedTools: ['claude-code', 'codex', 'chatgpt'],
     history: newInstall ? null : { projects: 3, sessions: 24, observations: 128 },
     historyImport: null,
+    historyImportUnavailableReason: null,
     suggestions: GOALS!.map((goal) => goal.title),
   }
 }

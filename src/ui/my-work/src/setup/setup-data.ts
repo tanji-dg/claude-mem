@@ -126,6 +126,8 @@ export interface SetupData {
   /** claude-mem observation history that could be imported. `null` for new installs. */
   history: SetupHistory | null
   historyImport: HistoryImportProgress | null
+  /** Why the history upload cannot run here (end-to-end sync); null when it can. */
+  historyImportUnavailableReason: string | null
   /** "What's next?" chips, from the person's own goals and open asks. */
   suggestions: string[]
 }
@@ -177,6 +179,7 @@ export const EMPTY_SETUP_DATA: SetupData = {
   detectedTools: [],
   history: null,
   historyImport: null,
+  historyImportUnavailableReason: null,
   suggestions: [],
 }
 
@@ -211,6 +214,7 @@ interface WorkerSetupState {
   checkout?: { state: SetupCheckoutState; error: string | null; deviceCodeWaiting?: true } | null
   installer?: SetupInstallerView | null
   history?: SetupHistory | null; historyImport?: WorkerHistoryImport | null
+  historyImportUnavailableReason?: string | null
 }
 const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
 /** Whether the worker's word is a run state this page knows (the list's one definition is setup-funnel.ts). */
@@ -340,6 +344,8 @@ export const localSetupSource: SetupSource = {
       // Nothing to bring along on a new install: the import offer stays hidden.
       history: state.history && state.history.observations > 0 ? state.history : null,
       historyImport: toHistoryImport(state.historyImport),
+      historyImportUnavailableReason: typeof state.historyImportUnavailableReason === 'string' && state.historyImportUnavailableReason
+        ? state.historyImportUnavailableReason : null,
       })
       void ensureScanStarted()
     }

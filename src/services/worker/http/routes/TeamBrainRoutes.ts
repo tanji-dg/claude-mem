@@ -129,10 +129,11 @@ export class TeamBrainRoutes extends BaseRouteHandler {
     return connection;
   }
 
-  /** 504 for a timeout, 404 for no team, 502 for anything else the upstream did. */
+  /** 504 for a timeout, 404 for no team, 503 for end-to-end sync, 502 for anything else the upstream did. */
   private sendUpstreamFailure(res: Response, what: 'brief' | 'search' | 'status' | 'board', failure: TeamBrainFailure): void {
     logger.warn('HTTP', `TeamBrain ${what} failed`, { kind: failure.kind, status: failure.status });
-    const status = failure.kind === 'timeout' ? 504 : failure.kind === 'not_a_member' ? 404
+    const status = failure.kind === 'e2e_sync' ? 503
+      : failure.kind === 'timeout' ? 504 : failure.kind === 'not_a_member' ? 404
       : failure.kind === 'refused' && ['status', 'board'].includes(what) ? (failure.status ?? 403) : 502;
     res.status(status).json({
       error: `TeamBrain ${what} unavailable: ${failure.reason}`,

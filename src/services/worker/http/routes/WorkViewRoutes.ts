@@ -33,8 +33,8 @@ import { resolveOpenAICompatConfig } from '../../OpenAICompatProvider.js';
 import { resolveOpenAICompatReasoning } from '../../reasoning-budget.js';
 import { AutoRefreshWorker, refreshIntervalMs } from '../../../work-view/auto-refresh-worker.mjs';
 import { buildRefreshTask } from '../../../work-view/refresh-task.js';
-import { HostedIntent, HostedUnavailableError } from '../../../work-view/hosted-intent.js';
-import { FocusShareError, FocusShares } from '../../../work-view/focus-share.js';
+import { E2E_HOSTED_NOTICE, HostedIntent, HostedUnavailableError, hostedIntentCredentials } from '../../../work-view/hosted-intent.js';
+import { E2E_FOCUS_SHARE_REFUSAL, FocusShareError, FocusShares, focusShareCredentials } from '../../../work-view/focus-share.js';
 import { FocusSharePublisher } from '../../../work-view/focus-share-publisher.js';
 import { syncE2ERequested } from '../../../sync/e2e-setup.js';
 import { cmemProOrigin } from '../../../../shared/cmem-gateway.js';
@@ -54,7 +54,7 @@ import { ownMemorySynced } from '../../../sync/own-memory-synced.js';
 import { isForeignLoopbackBrowserWrite } from './SettingsRoutes.js';
 import { validateBody } from '../middleware/validateBody.js';
 import type { SetupScan, SetupScanState } from '../../../prompt-import/setup-scan.js';
-import { readHistoryCounts, type HistoryImport } from '../../../setup/history-import.js';
+import { E2E_HISTORY_IMPORT_REFUSAL, readHistoryCounts, type HistoryImport } from '../../../setup/history-import.js';
 import { createSetupTelemetry } from '../../../setup/telemetry.js';
 import { createSetupInstallerResumer } from '../../../setup/resume-installer.js';
 import { hasActiveSetupSession, hasHostedObserver, hasProConfiguration, readSetupState, setupStatePath, writeSetupState, type SetupCheckout, type SetupCheckoutServed, type SetupStateFile, type SetupStateView } from '../../../../shared/setup-state.js';
@@ -79,11 +79,6 @@ const DELIVERABLE_CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.md': 'text/plain; charset=utf-8', '.markdown': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
   '.rst': 'text/plain; charset=utf-8', '.json': 'text/plain; charset=utf-8',
 };
-
-// End-to-end sync keeps the sync credential (the self-hosted hub's SELF_HOST_TOKEN)
-// and prompts off cmem.ai. These are the words the setup scan and My Work show.
-const E2E_HOSTED_NOTICE = 'Automatic organization is off on this device because end-to-end encryption is on: it would send your prompts and sync credential to cmem.ai. Your setup continues locally.';
-const E2E_FOCUS_SHARE_REFUSAL = 'Sharing to cmem.ai is unavailable on this device because end-to-end encryption is on: it would send your sync credential to cmem.ai.';
 
 const reviewBody = z.object({
   requestId: z.string().min(1).max(2000),
@@ -646,10 +641,7 @@ export class WorkViewRoutes extends BaseRouteHandler {
       ? (!this.e2eSync && this.setupScan && ledgerDir && this.appendWorkStateEntry ? new HostedIntent({
         origin: () => cmemProOrigin(),
         intentConfigPath: join(dirname(this.settingsPath), 'intent-install.json'),
-        credentials: () => {
-          const settings = SettingsDefaultsManager.loadFromFile(this.settingsPath, true, { readOnly: true });
-          return { token: settings.CLAUDE_MEM_CLOUD_SYNC_TOKEN?.trim() ?? '', userId: settings.CLAUDE_MEM_CLOUD_SYNC_USER_ID?.trim() ?? '' };
-        },
+        credentials: () => hostedIntentCredentials(this.settingsPath),
         ledgerDir,
         openDatabase: () => new Database(this.databasePath, { readonly: true, create: false }),
         appendWorkStateEntry: entry => this.appendWorkStateEntry!(entry),
@@ -661,10 +653,7 @@ export class WorkViewRoutes extends BaseRouteHandler {
       ? (!this.e2eSync ? new FocusShares({
         origin: () => cmemProOrigin(),
         registryPath: join(dirname(this.settingsPath), 'focus-shares.json'),
-        credentials: () => {
-          const settings = SettingsDefaultsManager.loadFromFile(this.settingsPath, true, { readOnly: true });
-          return { token: settings.CLAUDE_MEM_CLOUD_SYNC_TOKEN?.trim() ?? '', userId: settings.CLAUDE_MEM_CLOUD_SYNC_USER_ID?.trim() ?? '' };
-        },
+        credentials: () => focusShareCredentials(this.settingsPath),
       }) : null)
       : options.focusShares;
     // Shared pages keep updating with My Work closed (R17.3): the worker publishes them on its own timer.
@@ -1012,7 +1001,9 @@ export class WorkViewRoutes extends BaseRouteHandler {
     const settings = SettingsDefaultsManager.loadFromFile(this.settingsPath, true, { readOnly: true }) as unknown as Record<string, unknown>;
     const historyImport = this.historyImport?.state() ?? null;
     const { history, memorySynced } = this.localMemoryFacts();
-    return { ...state, install: redactSetupInstall(state.install), checkout: redactSetupCheckout(state.checkout), alreadyPro: hasProConfiguration(settings), hostedObserver: hasHostedObserver(settings), history, memorySynced, historyImport, backgroundWorkRunning: this.backgroundWorkRunning({ countScanWaitingForUploadAnswer: true, failOnUnreadableRefresh: false }) };
+    return { ...state, install: redactSetupInstall(state.install), checkout: redactSetupCheckout(state.checkout), alreadyPro: hasProConfiguration(settings), hostedObserver: hasHostedObserver(settings), history, memorySynced, historyImport,
+      historyImportUnavailableReason: this.e2eNow() ? E2E_HISTORY_IMPORT_REFUSAL : null,
+      backgroundWorkRunning: this.backgroundWorkRunning({ countScanWaitingForUploadAnswer: true, failOnUnreadableRefresh: false }) };
   }
 
   /**
@@ -1069,6 +1060,8 @@ export class WorkViewRoutes extends BaseRouteHandler {
   /** Finish Setup's "Import full history" (On The Go only, after checkout). */
   private startHistoryImport = (_req: Request, res: Response): void => {
     if (!this.historyImport) { res.status(503).json({ error: 'Bringing your memory is unavailable on this worker.' }); return; }
+    // Re-read on every start: end-to-end sync may have been turned on since this worker built the import.
+    if (this.e2eNow()) { res.status(409).json({ error: E2E_HISTORY_IMPORT_REFUSAL }); return; }
     const state = readSetupState(this.setupStatePath);
     if (state.choice?.branch !== 'go') { res.status(409).json({ error: 'Bringing your memory to CMEM is part of On The Go.' }); return; }
     try {
@@ -1686,15 +1679,20 @@ export class WorkViewRoutes extends BaseRouteHandler {
     res.status(204).end();
   };
 
+  /** This settings file's end-to-end switch, read now. The credential closures read it again at each send. */
+  private e2eNow(): boolean {
+    return syncE2ERequested(SettingsDefaultsManager.loadFromFile(this.settingsPath, true, { readOnly: true }));
+  }
+
   /** Why areas cannot be shared here; E2E keeps the sync credential off cmem.ai. */
   private focusShareUnavailable(): string {
-    return this.e2eSync ? E2E_FOCUS_SHARE_REFUSAL : 'Sharing is unavailable on this worker.';
+    return this.e2eSync || this.e2eNow() ? E2E_FOCUS_SHARE_REFUSAL : 'Sharing is unavailable on this worker.';
   }
 
   /** Which areas this install shares, by id, with their links. No credentials and no page content. */
   private listFocusShares = (_req: Request, res: Response): void => {
     const shares = this.focusShares;
-    if (!shares) { res.json({ connected: false, shares: {}, unavailableReason: this.focusShareUnavailable() }); return; }
+    if (!shares || this.e2eNow()) { res.json({ connected: false, shares: {}, unavailableReason: this.focusShareUnavailable() }); return; }
     const listed = Object.fromEntries(Object.entries(shares.list()).map(([id, entry]) => [id, {
       url: entry.url, sharedAt: entry.sharedAt, publishedAt: entry.publishedAt, publishError: this.focusSharePublisher?.errorFor(id) ?? null,
     }]));

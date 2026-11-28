@@ -13,6 +13,7 @@ import {
   TEAM_BRIEF_MAX_CHARS,
   TEAM_BRIEF_RESERVE_CHARS,
   TEAMBRAIN_DISCOVERY_NOTICE_MARKER,
+  TEAMBRAIN_E2E_REFUSAL,
   teamBrainConnection,
   teamBriefReserveChars,
   teamBrainStartUrl,
@@ -42,6 +43,8 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  // The end-to-end key in a developer's environment would turn every connection off; these tests read settings only.
+  delete process.env.CLAUDE_MEM_CLOUD_SYNC_E2E_KEY;
   mock.requests.length = 0;
   mock.state.brief = {};
   mock.state.search = {};
@@ -66,6 +69,22 @@ describe('teamBrainConnection', () => {
       CLAUDE_MEM_CLOUD_SYNC_TOKEN: 'token',
       CLAUDE_MEM_CLOUD_SYNC_USER_ID: 'user',
     })).toEqual({ teambrainUrl: 'https://cmem.ai', syncToken: 'token', syncUserId: 'user', teamId: 'team_1' });
+  });
+
+  it('keeps the sync credential off TeamBrain under end-to-end sync and names the reason', async () => {
+    const connection = teamBrainConnection({
+      CLAUDE_MEM_TEAMBRAIN_URL: mock.origin,
+      CLAUDE_MEM_TEAMBRAIN_TEAM_ID: 'team_1',
+      CLAUDE_MEM_CLOUD_SYNC_TOKEN: 'secret-token',
+      CLAUDE_MEM_CLOUD_SYNC_USER_ID: 'user',
+      CLAUDE_MEM_CLOUD_SYNC_E2E: 'true',
+    });
+    expect(connection).toEqual({ teambrainUrl: mock.origin, syncToken: '', syncUserId: '', teamId: 'team_1', e2eSync: true });
+
+    const result = await fetchTeamBrief(connection!, 'my-app', 2_000);
+    expect(result).toEqual({ ok: false, kind: 'e2e_sync', reason: TEAMBRAIN_E2E_REFUSAL, status: null });
+    expect(await searchTeamBrain(connection!, 'query', undefined, 2_000)).toEqual({ ok: false, kind: 'e2e_sync', reason: TEAMBRAIN_E2E_REFUSAL, status: null });
+    expect(mock.requests).toHaveLength(0);
   });
 });
 

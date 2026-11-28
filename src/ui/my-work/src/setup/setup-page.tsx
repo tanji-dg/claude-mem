@@ -341,7 +341,7 @@ export default function SetupPage({ onComplete }: { onComplete: () => void }) {
     'finish-setup': () => (
       <FinishSetupScreen branch={flow.branch} tools={tools} selected={flow.finishTools} onSelect={(finishTools) => update({ finishTools })}
         history={flow.branch === 'go' && historyAvailable ? data.history : null} importStatus={flow.importStatus}
-        importResult={data.historyImport} back={back}
+        importResult={data.historyImport} importUnavailableReason={data.historyImportUnavailableReason} back={back}
         stoppingImport={stoppingImport} onStopImport={() => void stopImport()}
         onImport={() => void startImport()}
         onContinue={() => void finishSetup()} />

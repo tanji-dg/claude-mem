@@ -32,6 +32,7 @@ import {
   fetchTeamBrainStatus,
   leaveTeamBrainTeam,
   parseUrl,
+  TEAMBRAIN_E2E_REFUSAL,
   teamBrainConnection,
   teamBrainStartUrl,
   teamBrainUrlProblem,
@@ -41,6 +42,7 @@ import {
   type TeamBrainResult,
   type TeamBrainTeamRef,
 } from '../../shared/teambrain.js';
+import { syncE2ERequested } from '../../services/sync/e2e-setup.js';
 import { workerHttpRequest } from '../../shared/worker-utils.js';
 import { WORKER_REQUEST_TIMEOUT_MS } from '../install/browser-setup.js';
 import { readWorkerJson, restartWorkerForSyncChange } from '../install/worker-sync-restart.js';
@@ -456,6 +458,11 @@ async function runJoin(argv: string[]): Promise<number> {
   const settingsProblem = unreadableSettingsProblem();
   if (settingsProblem) {
     log.error(settingsFileProblemMessage(settingsProblem, 'the join'));
+    return 1;
+  }
+  // The join hands this install's sync token to TeamBrain; end-to-end sync keeps it on this machine.
+  if (syncE2ERequested(readEffectiveSettings())) {
+    log.error(TEAMBRAIN_E2E_REFUSAL);
     return 1;
   }
 

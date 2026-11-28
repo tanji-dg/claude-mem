@@ -71,6 +71,8 @@ export interface SetupStateView extends Omit<SetupStateFile, 'checkout'> {
   memorySynced?: boolean;
   /** The running or last history import (worker memory only). */
   historyImport?: unknown;
+  /** Why Finish Setup cannot upload the history here (end-to-end sync); null when it can. */
+  historyImportUnavailableReason?: string | null;
   /** Long work this worker is doing now that a restart would kill: the extraction run (the automatic refresh) and the
    * history import. The installer waits for it to finish before any restart. */
   backgroundWorkRunning?: Array<'extraction' | 'history-import'>;

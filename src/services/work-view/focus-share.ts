@@ -10,6 +10,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { SettingsDefaultsManager } from '../../shared/SettingsDefaultsManager.js';
+import { syncE2ERequested } from '../sync/e2e-setup.js';
 
 export interface FocusShareEntry {
   token: string;
@@ -44,6 +46,20 @@ export class FocusShareError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
+/** End-to-end sync keeps the sync credential off cmem.ai. */
+export const E2E_FOCUS_SHARE_REFUSAL = 'Sharing to cmem.ai is unavailable on this device because end-to-end encryption is on: it would send your sync credential to cmem.ai.';
+
+/**
+ * The credential these calls sign with, re-read for every send from this machine's settings. Under end-to-end sync
+ * it refuses before any request: the bearer would reach cmem.ai. `connected()` reads the same refusal as "not
+ * connected" so a status read stays answerable.
+ */
+export function focusShareCredentials(settingsPath: string): { token: string; userId: string } {
+  const settings = SettingsDefaultsManager.loadFromFile(settingsPath, true, { readOnly: true });
+  if (syncE2ERequested(settings)) throw new FocusShareError(E2E_FOCUS_SHARE_REFUSAL, 503);
+  return { token: settings.CLAUDE_MEM_CLOUD_SYNC_TOKEN?.trim() ?? '', userId: settings.CLAUDE_MEM_CLOUD_SYNC_USER_ID?.trim() ?? '' };
+}
+
 type Registry = Record<string, FocusShareEntry>;
 const FOCUS_AREA_ID = /^.{1,200}$/s;
 
@@ -60,8 +76,14 @@ export class FocusShares {
 
   /** Whether this install can share at all: cloud sync is connected. */
   connected(): boolean {
-    const { token, userId } = this.options.credentials();
-    return !!token && !!userId;
+    try {
+      const { token, userId } = this.options.credentials();
+      return !!token && !!userId;
+    } catch (error) {
+      // An end-to-end refusal is a reason not to share, not an unreadable status.
+      if (error instanceof FocusShareError) return false;
+      throw error;
+    }
   }
 
   /** Every shared area by id. */
