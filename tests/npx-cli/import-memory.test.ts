@@ -4,7 +4,7 @@ import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applyImport, collectImportRows, observationSyncBodyBound, planImport, requestJson, runImportCommand, saveRequestBody, validateImportOptions, type ImportOptions } from '../../src/npx-cli/commands/import-memory.js';
+import { applyImport, collectImportRows, observationSyncBodyBound, observationSyncBodyBytes, planImport, requestJson, runImportCommand, saveRequestBody, validateImportOptions, type ImportOptions } from '../../src/npx-cli/commands/import-memory.js';
 import { WORKER_JSON_BODY_LIMIT_BYTES } from '../../src/shared/worker-http-limits.js';
 import { CONTENT_BODY_MAX_BYTES } from '../../src/shared/cloud-sync-limits.js';
 import { MEMORY_SAVE_REFUSAL_REASONS } from '../../src/shared/memory-save-refusal.js';
@@ -240,6 +240,15 @@ describe('provider import contracts', () => {
     expect(refused).toThrow('no memories were written');
     // 15.19.0 took 100,000 characters of any text; three-byte characters, counted twice, cannot sync at that length.
     expect(() => planImport([{ ...row(), memory: '日'.repeat(50_000) }], mem0)).toThrow('too large to sync');
+  });
+  test('end-to-end sync checks the sealed body and refuses it before any write', () => {
+    const padded = (length: number) => ({ ...row('padded'), pad: 'x'.repeat(length) });
+    const note = planImport([padded(200_000)], mem0).notes[0];
+    expect(observationSyncBodyBytes(note)).toBeLessThanOrEqual(CONTENT_BODY_MAX_BYTES);
+    expect(observationSyncBodyBytes(note, true)).toBeGreaterThan(CONTENT_BODY_MAX_BYTES);
+    // Without E2E the same record still fits; the sealed bound is what refuses it.
+    expect(planImport([padded(200_000)], mem0).notes).toHaveLength(1);
+    expect(() => planImport([padded(200_000)], { ...mem0, e2eSync: true })).toThrow('Source record padded is too large to sync');
   });
   test('every page asks for the vendor maximum, and a page over the largest parseable response stops the import', async () => {
     const urls: URL[] = [];

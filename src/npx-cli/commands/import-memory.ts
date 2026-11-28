@@ -5,6 +5,10 @@ import { parseArgs } from 'node:util';
 import { getWorkerApiRequestTimeoutMs, getWorkerBaseUrl, withWorkerAuth } from '../../shared/worker-utils.js';
 import { WORKER_JSON_BODY_LIMIT_BYTES } from '../../shared/worker-http-limits.js';
 import { CONTENT_BODY_MAX_BYTES, ORIGIN_DEVICE_ID_MAX_BYTES } from '../../shared/cloud-sync-limits.js';
+import { USER_SETTINGS_PATH } from '../../shared/paths.js';
+import { SettingsDefaultsManager } from '../../shared/SettingsDefaultsManager.js';
+import { E2E_ALG } from '../../services/sync/E2ECodec.js';
+import { syncE2ERequested } from '../../services/sync/e2e-setup.js';
 import { isMemorySaveRefusalReason, type MemorySaveRefusalReason } from '../../shared/memory-save-refusal.js';
 import { LOOKUP_ONLY_ALTERNATIVE_FINGERPRINT_KEY } from '../../shared/memory-save-replay.js';
 import { normalizePlatformSource } from '../../shared/platform-source.js';
@@ -34,6 +38,11 @@ export interface ImportOptions {
   platformSource?: string;
   /** Folder sent with every save. The worker refuses one listed in CLAUDE_MEM_EXCLUDED_PROJECTS. */
   cwd?: string;
+  /**
+   * End-to-end sync is on: the hub receives a sealed (base64url) body, so check
+   * that size before writing instead of only the plaintext bound.
+   */
+  e2eSync?: boolean;
 }
 export interface ImportNote { text: string; title: string; project: string; metadata: Row }
 export interface ImportPlan {
@@ -174,6 +183,26 @@ export function observationSyncBodyBound(note: ImportNote): Row {
     },
     payload_schema_version: 2, payload_sha256: '0'.repeat(43),
   };
+}
+/**
+ * UTF-8 bytes a sealed payload occupies in the canonical body. The codec seals
+ * canonical JSON and travels as base64url ciphertext (plus the 16-byte GCM
+ * tag), about 4/3 of the plaintext, with a fixed `{alg,kid,n,ct}` envelope. This
+ * mirrors the allowance prompt-text-clamp.ts makes for E2E sync.
+ */
+function sealedPayloadBytes(payload: Row): number {
+  const plaintextBytes = Buffer.byteLength(JSON.stringify(payload));
+  const ciphertextBytes = plaintextBytes + 16;
+  const ctLength = Math.ceil(ciphertextBytes * 4 / 3);
+  return Buffer.byteLength(JSON.stringify({ alg: E2E_ALG, kid: '0'.repeat(16), n: '0'.repeat(16), ct: 'A'.repeat(ctLength) }));
+}
+
+/** Bytes of the canonical sync body for a note, sealed when the device uses E2E sync. */
+export function observationSyncBodyBytes(note: ImportNote, sealed = false): number {
+  const body = observationSyncBodyBound(note);
+  const bytes = Buffer.byteLength(JSON.stringify(body));
+  if (!sealed) return bytes;
+  return bytes - Buffer.byteLength(JSON.stringify(body.payload)) + sealedPayloadBytes(body.payload as Row);
 }
 export function validateImportOptions(options: ImportOptions): void {
   if (!IMPORT_PROVIDERS.includes(options.provider)) throw new Error('Choose --from mem0 or supermemory.');
@@ -323,8 +352,9 @@ export function planImport(rows: Row[], options: ImportOptions, now = Date.now()
     const bytes = Buffer.byteLength(saveRequestBody(note, options.cwd));
     if (bytes > WORKER_JSON_BODY_LIMIT_BYTES) throw new Error(`Source record ${id} needs a ${bytes}-byte save request; the worker accepts at most ${WORKER_JSON_BODY_LIMIT_BYTES} bytes. Split it at the source; no memories were written.`);
     // Cloud sync refuses a larger record, so the memory would never reach cmem.ai or another
-    // device. 15.19.0's 100,000-character cap happened to keep ASCII text within it.
-    const syncBytes = Buffer.byteLength(JSON.stringify(observationSyncBodyBound(note)));
+    // device. 15.19.0's 100,000-character cap happened to keep ASCII text within it. With E2E
+    // the hub receives the sealed body, about 4/3 of the plaintext, so check that size too.
+    const syncBytes = observationSyncBodyBytes(note, options.e2eSync === true);
     if (syncBytes > CONTENT_BODY_MAX_BYTES) throw new Error(`Source record ${id} is too large to sync: as a synced record it can take up to ${syncBytes} bytes, and cloud sync refuses any record over ${CONTENT_BODY_MAX_BYTES} bytes, so it would never reach cmem.ai or your other devices. Split it at the source; no memories were written.`);
     notes.push(note);
   }
@@ -359,11 +389,12 @@ export async function runImportCommand(args: string[], fetcher: typeof fetch = f
     'max-records': { type: 'string' }, 'timeout-ms': { type: 'string' }, platform: { type: 'string' },
   }, strict: true, allowPositionals: false });
   if (values.from === 'mem0' && values.namespace || values.from === 'supermemory' && values.user) throw new Error('Use --user for Mem0 or --namespace for Supermemory.');
+  const e2eSync = syncE2ERequested(SettingsDefaultsManager.loadFromFile(USER_SETTINGS_PATH, true, { readOnly: true }));
   const options: ImportOptions = { provider: values.from as ImportProvider, account: values['source-account']!,
     scope: (values.from === 'mem0' ? values.user : values.namespace)!, project: values.project!, documents: values.documents,
     maxRecords: values['max-records'] === undefined ? undefined : Number(values['max-records']),
     timeoutMs: values['timeout-ms'] === undefined ? undefined : Number(values['timeout-ms']),
-    platformSource: values.platform, cwd: process.cwd(),
+    platformSource: values.platform, cwd: process.cwd(), e2eSync,
   };
   validateImportOptions(options);
   const keyName = options.provider === 'mem0' ? 'MEM0_API_KEY' : 'SUPERMEMORY_API_KEY';
