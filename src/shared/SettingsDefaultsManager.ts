@@ -159,7 +159,8 @@ interface ChangedShippedDefault {
     | 'CLAUDE_MEM_LLM_TIMEOUT_MS'
     | 'CLAUDE_MEM_FIELD_OPTIMIZE_TIMEOUT_MS'
     | 'CLAUDE_MEM_MEDIA_CAPTURE_ENABLED'
-    | 'CLAUDE_MEM_OBSERVER_MAX_CONVERSATION_CHARS';
+    | 'CLAUDE_MEM_OBSERVER_MAX_CONVERSATION_CHARS'
+    | 'CLAUDE_MEM_AUTO_UPDATE';
   /** The exact string the seeders wrote while it was the default. */
   legacy: string;
   /** Names this key's marker, so each move gets its own one chance. */
@@ -192,6 +193,15 @@ const CHANGED_SHIPPED_DEFAULTS: readonly ChangedShippedDefault[] = [
   // too long only costs tokens, so a failed rewrite may use the new default in
   // memory, like the deadlines.
   { key: 'CLAUDE_MEM_OBSERVER_MAX_CONVERSATION_CHARS', legacy: '400000', markerTag: 'observer-max-conversation-chars-v1', unit: ' chars', applyOnlyWhenSaved: false },
+  // Shipped 'true' upstream until this fork made the updater off by default:
+  // the upstream promoted release reads newer than this fork's 17.0.2-e2e.N
+  // version, so a seeded 'true' would replace the fork. A file holding the
+  // upstream literal moves once; there is no marker that tells a seeded 'true'
+  // from one the person typed while it was the default, so both move. After
+  // this one move, a 'true' saved by hand stays. A settings file with no key
+  // reads this fork's 'false' default, and CLAUDE_MEM_AUTO_UPDATE=true in the
+  // environment turns it on (readAutoUpdateSettings).
+  { key: 'CLAUDE_MEM_AUTO_UPDATE', legacy: 'true', markerTag: 'auto-update-default-off-v1', unit: '', applyOnlyWhenSaved: true },
 ];
 
 // Present ⇔ this settings file has had its one chance at the move for that key.

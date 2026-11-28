@@ -1499,4 +1499,73 @@ describe('transcript-watch config path follows the data dir', () => {
   it('is unchanged for the default data dir', () => {
     expect(SettingsDefaultsManager.loadFromFile(settingsPath).CLAUDE_MEM_TRANSCRIPTS_CONFIG_PATH).toBe(legacyDefault);
   });
+
+  // The fork ships the updater off; upstream seeded 'true'. A persisted value wins over
+  // DEFAULTS, so the seeded 'true' would keep replacing the fork without this one move.
+  describe('auto-update default-off migration', () => {
+    const KEY = 'CLAUDE_MEM_AUTO_UPDATE';
+
+    function migrationWarnings(warnings: string[]): string[] {
+      return warnings.filter((line) => line.includes(KEY));
+    }
+
+    it('ships the updater off', () => {
+      expect(SettingsDefaultsManager.getAllDefaults()[KEY]).toBe('false');
+    });
+
+    it('moves the upstream-seeded true to false once, with one log line', () => {
+      writeFileSync(settingsPath, JSON.stringify({ CLAUDE_MEM_PROVIDER: 'openrouter', [KEY]: 'true' }));
+
+      const first = captureWarnings(() => SettingsDefaultsManager.loadFromFile(settingsPath, false));
+
+      expect(first.value[KEY]).toBe('false');
+      const parsed = JSON.parse(readFileSync(settingsPath, 'utf-8'));
+      expect(parsed[KEY]).toBe('false');
+      expect(parsed.CLAUDE_MEM_PROVIDER).toBe('openrouter');
+      const [logLine, ...extra] = migrationWarnings(first.warnings);
+      expect(extra).toEqual([]);
+      expect(logLine).toContain('off the old true default to false');
+      expect(logLine).toContain(settingsPath);
+
+      const second = captureWarnings(() => SettingsDefaultsManager.loadFromFile(settingsPath, false));
+      expect(second.value[KEY]).toBe('false');
+      expect(migrationWarnings(second.warnings)).toEqual([]);
+    });
+
+    it.each([
+      ['a value chosen after the move', 'true'],
+      ['an unrecognised value', 'off'],
+      ['a value written with other case', 'TRUE'],
+    ])('leaves %s untouched', (_label, value) => {
+      SettingsDefaultsManager.loadFromFile(settingsPath, false);
+      const raw = JSON.stringify({ [KEY]: value });
+      writeFileSync(settingsPath, raw);
+
+      const { value: result, warnings } = captureWarnings(() => SettingsDefaultsManager.loadFromFile(settingsPath, false));
+
+      expect(result[KEY]).toEqual(value as string);
+      expect(readFileSync(settingsPath, 'utf-8')).toBe(raw);
+      expect(migrationWarnings(warnings)).toEqual([]);
+    });
+
+    it('keeps the saved true on a read-only load, so the file still says what the updater does', () => {
+      writeFileSync(settingsPath, JSON.stringify({ [KEY]: 'true' }));
+      const first = captureWarnings(() => SettingsDefaultsManager.loadFromFile(settingsPath, true, { readOnly: true }));
+      expect(first.value[KEY]).toBe('true');
+      expect(JSON.parse(readFileSync(settingsPath, 'utf-8'))[KEY]).toBe('true');
+
+      const second = captureWarnings(() => SettingsDefaultsManager.loadFromFile(settingsPath, false));
+      expect(second.value[KEY]).toBe('false');
+      expect(migrationWarnings(second.warnings)).toHaveLength(1);
+    });
+
+    it('seeds a fresh settings file off and does not move a true saved later', () => {
+      SettingsDefaultsManager.loadFromFile(settingsPath, false);
+      expect(JSON.parse(readFileSync(settingsPath, 'utf-8'))[KEY]).toBe('false');
+      writeFileSync(settingsPath, JSON.stringify({ [KEY]: 'true' }));
+      const { value, warnings } = captureWarnings(() => SettingsDefaultsManager.loadFromFile(settingsPath, false));
+      expect(value[KEY]).toBe('true');
+      expect(migrationWarnings(warnings)).toEqual([]);
+    });
+  });
 });

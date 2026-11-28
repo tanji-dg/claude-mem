@@ -1389,10 +1389,11 @@ export function readAutoUpdateSettings(settingsPath: string, env: NodeJS.Process
   const settings = {} as AutoUpdateSettings;
   for (const key of AUTO_UPDATE_SETTING_KEYS) {
     const fromEnv = env[key];
-    const fromFile = saved[key] !== undefined ? coercePersistedSettingValue(saved[key]) : defaults[key];
+    const savedValue = saved[key];
+    const fromFile = savedValue !== undefined ? coercePersistedSettingValue(savedValue) : defaults[key];
     // The check reads every value through settingText, so a number or null a
     // hand edit left here is read as text, never thrown on.
-    settings[key] = (key === 'CLAUDE_MEM_AUTO_UPDATE' ? autoUpdateSwitchFromEnvAndFile(fromEnv, fromFile)
+    settings[key] = (key === 'CLAUDE_MEM_AUTO_UPDATE' ? autoUpdateSwitchFromEnvAndFile(fromEnv, fromFile, savedValue !== undefined)
       : key === 'CLAUDE_MEM_AUTO_UPDATE_PROMOTED_RELEASE_URL' ? fromFile
       : fromEnv !== undefined ? fromEnv : fromFile) as string;
   }
@@ -1405,17 +1406,19 @@ export function readAutoUpdateSettings(settingsPath: string, env: NodeJS.Process
  * environment can turn it off, never on over a settings.json that saves it
  * off: the worker's environment comes from whatever process started it (a
  * project's SessionStart hook can cold-start the worker), and the updater
- * installs code on this machine. An environment value that is on gives way
- * to the file's value (a missing key is its shipped default, on); any other
- * is the value read, so its reason names it. The other keys keep the
- * settings manager's rule, the environment over the file, except the
- * release-switch URL, which only the file sets (readAutoUpdateSettings). The
- * worker's tick and doctor's row both read it here
- * (auto-update-switch-readers.ts).
+ * installs code on this machine. An environment value that is on turns it on
+ * only when the file does not save the key: a saved value (this fork's
+ * 'false', or a 'true' the person kept) is the choice, while a missing key
+ * would otherwise read this fork's 'false' default. Any other value is the
+ * value read, so its reason names it. The other keys keep the settings
+ * manager's rule, the environment over the file, except the release-switch
+ * URL, which only the file sets (readAutoUpdateSettings). The worker's tick
+ * and doctor's row both read it here (auto-update-switch-readers.ts).
  */
-function autoUpdateSwitchFromEnvAndFile(fromEnv: string | undefined, fromFile: unknown): unknown {
+function autoUpdateSwitchFromEnvAndFile(fromEnv: string | undefined, fromFile: unknown, fileSaved: boolean): unknown {
   if (fromEnv === undefined) return fromFile;
-  return parseAutoUpdateSwitch(fromEnv) === 'on' ? fromFile : fromEnv;
+  if (parseAutoUpdateSwitch(fromEnv) !== 'on') return fromEnv;
+  return fileSaved ? fromFile : fromEnv;
 }
 
 /**

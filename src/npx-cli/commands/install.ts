@@ -2698,7 +2698,7 @@ async function promptTelemetryOptIn(): Promise<void> {
 
   p.log.message(styleText('dim', 
     'Anonymous install ID only — no prompts, file paths, code, or project names, ever.\n'
-    + 'Details: https://docs.claude-mem.ai/telemetry · Change anytime: claude-mem telemetry disable',
+    + 'Details: https://docs.claude-mem.ai/telemetry · Turn it on anytime: claude-mem telemetry enable',
   ));
   const consent = await p.confirm({
     message: 'Share anonymized usage data with CMEM? It is off by default in this fork; turning it on helps us make the product better.',

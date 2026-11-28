@@ -3432,9 +3432,10 @@ describe('auto-update settings', () => {
       // Any value but true in either place leaves it off, named as it is.
       ['off', 'true', 'off'],
       ['true', 'off', 'off'],
-      // Both on, or on where the other has nothing: on, unless the missing one is the fork's off default.
+      // Both on, or on where the other has nothing: on. A missing key is not a saved off, so the
+      // environment can turn this fork's off default on; a saved 'false' still wins over it.
       ['true', 'true', 'true'],
-      [undefined, 'true', 'false'],
+      [undefined, 'true', 'true'],
       ['true', undefined, 'true'],
       [undefined, undefined, 'false'],
     ];
