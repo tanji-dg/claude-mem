@@ -82,8 +82,12 @@ export function readSyncQueueInventory(db: Database, flags: SyncQueueFlags): Syn
             (SELECT origin_local_id, entity_rev FROM sync_content_outbox WHERE kind = ?)
       `).get(kind) as Aggregate;
       // Null list names (including tombstones without payloads) use the existing uploader policy.
+      // With E2E the payload is a sealed envelope, so list_name is unreadable here. Treat such a
+      // row as shared (held unless shared work is enabled): guessing "not shared" would report a
+      // private My Work row as eligible.
       const frozenShared = kind === 'work_state'
-        ? sharedWorkListSql("CASE WHEN json_valid(o.body) THEN json_extract(o.body, '$.payload.list_name') END") : '0';
+        ? `(${sharedWorkListSql("CASE WHEN json_valid(o.body) THEN json_extract(o.body, '$.payload.list_name') END")}
+          OR (json_valid(o.body) AND COALESCE(json_extract(o.body, '$.payload.alg') = 'cmem-e2e-v1', 0)))` : '0';
       const frozenHeld = `(EXISTS (SELECT 1 FROM ${PENDING_MUTATIONS_SQL} m WHERE
         ${affectedByMutationSql(FROZEN_SCOPE, deviceSql)} AND NOT ${mutationPrerequisiteSql(FROZEN_SCOPE, deviceSql)})
         AND NOT EXISTS (SELECT 1 FROM ${HEAD_MUTATION_SQL} m WHERE ${mutationPrerequisiteSql(FROZEN_SCOPE, deviceSql)}))`;

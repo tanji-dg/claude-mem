@@ -187,7 +187,7 @@ export function stableDocumentId(
   return `${kind}:${sha256Base64Url(input)}`;
 }
 
-export function buildContentOperation(input: {
+type ContentOperationInput = {
   kind: ContentKind;
   originDeviceId: string;
   originLocalId: string;
@@ -195,7 +195,23 @@ export function buildContentOperation(input: {
   payload: Record<string, unknown> | null;
   deleted?: boolean;
   deletedAt?: string | null;
-}): CanonicalWireOp {
+};
+
+export function buildContentOperation(input: ContentOperationInput): CanonicalWireOp {
+  return buildContentOperationInternal(input, true);
+}
+
+/**
+ * A plaintext operation for local evidence only, never for the wire. Worker
+ * threads cannot hold the E2E key, so a sealed body cannot be rebuilt there;
+ * every conflict-evidence reader builds the same unsealed native op instead,
+ * and the main thread seals whatever it actually uploads.
+ */
+export function buildLocalUnsealedContentOperation(input: ContentOperationInput): CanonicalWireOp {
+  return buildContentOperationInternal(input, false);
+}
+
+function buildContentOperationInternal(input: ContentOperationInput, seal: boolean): CanonicalWireOp {
   const deleted = input.deleted === true;
   const deletedAt = input.deletedAt ?? null;
   if (deleted) {
@@ -211,7 +227,7 @@ export function buildContentOperation(input: {
   const entityRev = assertCanonicalDecimal(input.entityRev, { positive: true });
   const id = stableDocumentId(input.kind, input.originDeviceId, originLocalId);
   let payload = input.payload;
-  if (e2eCodec && payload !== null) {
+  if (seal && e2eCodec && payload !== null) {
     validatePayload(input.kind, payload);
     payload = { ...e2eCodec.seal(canonicalJson(payload), e2eAad({ id, kind: input.kind, entity_rev: entityRev, origin_device_id: input.originDeviceId })) };
   }
@@ -229,7 +245,7 @@ export function buildContentOperation(input: {
     payload_schema_version: CONTENT_PAYLOAD_SCHEMA_VERSION,
     payload_sha256: sha256Base64Url(canonicalJson(payload)),
   };
-  return wrapCanonicalBody(body);
+  return wrapCanonicalBody(body, seal ? undefined : { allowUnsealed: true });
 }
 
 export function buildMutationOperation(input: {
@@ -264,8 +280,15 @@ export function buildMutationOperation(input: {
   return wrapCanonicalBody(body);
 }
 
-function wrapCanonicalBody(body: CanonicalContentBody): CanonicalWireOp {
-  validateBody(body);
+interface BodyValidationOptions {
+  /** Accept a sealed payload/mutation while no codec is configured (worker-side evidence reads). */
+  allowSealed?: boolean;
+  /** Accept a plaintext payload/mutation while a codec is configured (local, never sent). */
+  allowUnsealed?: boolean;
+}
+
+function wrapCanonicalBody(body: CanonicalContentBody, options?: BodyValidationOptions): CanonicalWireOp {
+  validateBody(body, options);
   const serialized = canonicalJson(body);
   if (Buffer.byteLength(serialized, 'utf8') > CONTENT_BODY_MAX_BYTES) {
     jsonError(`body exceeds ${CONTENT_BODY_MAX_BYTES} UTF-8 bytes`);
@@ -273,7 +296,7 @@ function wrapCanonicalBody(body: CanonicalContentBody): CanonicalWireOp {
   return { body: serialized, operation_sha256: sha256Base64Url(serialized) };
 }
 
-export function parseCanonicalOperation(op: CanonicalWireOp): CanonicalContentBody {
+export function parseCanonicalOperation(op: CanonicalWireOp, options?: BodyValidationOptions): CanonicalContentBody {
   if (!op || typeof op !== 'object') jsonError('operation wrapper must be an object');
   const wrapperKeys = Object.keys(op).sort();
   if (wrapperKeys.length !== 2 || wrapperKeys[0] !== 'body' || wrapperKeys[1] !== 'operation_sha256') {
@@ -299,7 +322,7 @@ export function parseCanonicalOperation(op: CanonicalWireOp): CanonicalContentBo
     return jsonError('body must be an object');
   }
   const body = parsed as unknown as CanonicalContentBody;
-  validateBody(body);
+  validateBody(body, options);
   return body;
 }
 
@@ -327,7 +350,7 @@ const PAYLOAD_FILTERABLE_FIELDS = new Set([
   'content_session_id', 'memory_session_id', 'merged_into_project', 'platform_source', 'project',
 ]);
 
-function validateBody(body: CanonicalContentBody): void {
+function validateBody(body: CanonicalContentBody, options?: BodyValidationOptions): void {
   const record = exactObject(body, ENVELOPE_KEYS, 'operation body');
   if (record.body_schema_version !== CONTENT_BODY_SCHEMA_VERSION) jsonError('unsupported body_schema_version');
   if (record.payload_schema_version !== CONTENT_PAYLOAD_SCHEMA_VERSION) jsonError('unsupported payload_schema_version');
@@ -347,8 +370,8 @@ function validateBody(body: CanonicalContentBody): void {
     if (typeof record.id !== 'string' || !record.id.startsWith('mutation:') || !UUID.test(record.id.slice(9))) {
       jsonError('mutation id must be mutation:<canonical UUID>');
     }
-    if (e2eCodec) assertSealed(record.mutation, 'mutation');
-    else validateMutation(record.mutation);
+    if (e2eCodec && !options?.allowUnsealed) assertSealed(record.mutation, 'mutation');
+    else if (!(isSealedPayload(record.mutation) && options?.allowSealed)) validateMutation(record.mutation);
     return;
   }
 
@@ -369,8 +392,8 @@ function validateBody(body: CanonicalContentBody): void {
     return;
   }
   if (record.deleted_at !== null) jsonError('live deleted_at must be null');
-  if (e2eCodec) assertSealed(record.payload, `${kind} payload`);
-  else validatePayload(kind, record.payload);
+  if (e2eCodec && !options?.allowUnsealed) assertSealed(record.payload, `${kind} payload`);
+  else if (!(isSealedPayload(record.payload) && options?.allowSealed)) validatePayload(kind, record.payload);
   if (sha256Base64Url(canonicalJson(record.payload)) !== record.payload_sha256) {
     jsonError('payload_sha256 does not match canonical payload');
   }

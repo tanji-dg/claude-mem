@@ -23,7 +23,7 @@ interface Prepared {
   scope: string;
   localEpoch: string | null;
   entityId: string; kind: ContentKind; originLocalId: string; localDigest: string;
-  native: CanonicalWireOp; hub: HubEvidence; op: CanonicalWireOp; token: string; expiresAt: number;
+  native: CanonicalWireOp; hub: HubEvidence; op: CanonicalWireOp; opPayload: Record<string, unknown>; token: string; expiresAt: number;
 }
 export interface ConflictPreview {
   previewToken: string; expiresAt: number; entityId: string; kind: ContentKind; originLocalId: string;
@@ -123,7 +123,7 @@ export class SyncConflictRecovery {
     const reserved = reservedRepair(this.db, local.entityId);
     const revision = incrementCanonicalDecimal(maxDecimal([...local.revisions,
       ...(hub.head ? [hub.head.entity_rev] : []), ...(reserved ? [reserved.entity_rev] : [])]));
-    const body = parseCanonicalOperation(local.native);
+    const body = parseCanonicalOperation(local.native, { allowUnsealed: true });
     const op = buildContentOperation({ kind: input.kind, originDeviceId: this.config.deviceId, originLocalId,
       entityRev: revision, payload: body.payload! });
     const token = randomUUID().replace(/-/g, '');
@@ -131,7 +131,8 @@ export class SyncConflictRecovery {
     for (const [key, value] of this.previews) if (value.expiresAt <= this.now()) this.previews.delete(key);
     if (this.previews.size >= 100) this.previews.delete(this.previews.keys().next().value!);
     this.previews.set(token, { scope: this.scope(), entityId: local.entityId, kind: input.kind, originLocalId,
-      localDigest: local.digest, localEpoch: local.localEpoch, native: local.native, hub, op, token, expiresAt });
+      localDigest: local.digest, localEpoch: local.localEpoch, native: local.native, hub, op, opPayload: body.payload!,
+      token, expiresAt });
     return { previewToken: token, expiresAt, entityId: local.entityId, kind: input.kind, originLocalId,
       authority: 'local_origin', choice: 'local_current', proposedRevision: revision,
       local: { revision: body.entity_rev, hash: local.native.operation_sha256 }, hub: { epoch: hub.epoch, head: hub.head,
@@ -144,7 +145,12 @@ export class SyncConflictRecovery {
   private provesAccepted(evidence: LocalConflictEvidence, prepared: Prepared): boolean {
     if (evidence.unknownRevisionCount) return false;
     const body = parseCanonicalOperation(prepared.op);
-    if (evidence.localEpoch !== prepared.localEpoch || evidence.native?.operation_sha256 !== prepared.op.operation_sha256) return false;
+    // The evidence native op is built unsealed (worker threads hold no key); compare its
+    // plaintext payload and revision instead of the sealed wire hash.
+    const native = evidence.native ? parseCanonicalOperation(evidence.native, { allowUnsealed: true }) : null;
+    if (evidence.localEpoch !== prepared.localEpoch || !native
+      || native.entity_rev !== body.entity_rev
+      || canonicalJson(native.payload) !== canonicalJson(prepared.opPayload)) return false;
     if (evidence.heads.length !== 1 || evidence.heads[0].entity_rev !== body.entity_rev
       || evidence.heads[0].operation_sha256 !== prepared.op.operation_sha256 || evidence.heads[0].deleted) return false;
     for (const row of [...evidence.heads, ...evidence.outbox, ...evidence.quarantine, ...evidence.deadLetters]) {
@@ -233,7 +239,7 @@ export class SyncConflictRecovery {
             this.db.prepare(`UPDATE ${spec.localTable} SET sync_rev=?, synced_at=? WHERE id=? AND origin_device_id IS NULL`)
               .run(body.entity_rev, this.now(), prepared.originLocalId);
           } else if (current.native) {
-            const currentRev = parseCanonicalOperation(current.native).entity_rev;
+            const currentRev = parseCanonicalOperation(current.native, { allowUnsealed: true }).entity_rev;
             const reservation = reservedRepair(this.db, body.id);
             const floor = maxDecimal([body.entity_rev, ...current.revisions, ...(reservation ? [reservation.entity_rev] : [])]);
             const next = compareCanonicalDecimals(currentRev, body.entity_rev) > 0 && currentRev === floor

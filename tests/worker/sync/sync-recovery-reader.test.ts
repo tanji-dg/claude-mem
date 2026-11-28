@@ -8,6 +8,8 @@ import { SyncRecoveryReader } from '../../../src/services/sync/SyncRecoveryReade
 import { initializeConflictRecoverySchema, SyncConflictRecovery } from '../../../src/services/sync/SyncConflictRecovery.js';
 import { readLocalConflictEvidence, MAX_CONFLICT_EVIDENCE_ROWS } from '../../../src/services/sync/SyncConflictEvidence.js';
 import { getNativeContentOperation } from '../../../src/services/sync/CloudSync.js';
+import { configureSyncE2E } from '../../../src/services/sync/CanonicalContent.js';
+import { E2ECodec } from '../../../src/services/sync/E2ECodec.js';
 
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
@@ -52,6 +54,28 @@ it('reads retained conflict metadata without materializing frozen bodies and ref
     db.transaction(() => { for (let seq = 0; seq <= MAX_CONFLICT_EVIDENCE_ROWS; seq++) quarantine.run(String(seq),entityId); })();
     expect(() => readLocalConflictEvidence(db,flags.deviceId,'observation',id)).toThrow('repair_evidence_too_large');
   } finally { db.close(); }
+});
+
+it('treats a sealed outbox body as sealed in a worker with no E2E key', () => {
+  const db = new Database(':memory:');
+  try {
+    const store = new SessionStore(db); initializeConflictRecoverySchema(db);
+    db.run("INSERT INTO sdk_sessions(content_session_id,memory_session_id,project,started_at,started_at_epoch,status) VALUES('s','m','p','2026-01-01T00:00:00Z',1767225600000,'active')");
+    const id = String(store.storeObservation('m','p',{type:'discovery',title:'source',subtitle:null,facts:[],narrative:'sealed body',concepts:[],files_read:[],files_modified:[]},1,0).id);
+    configureSyncE2E(new E2ECodec(Buffer.alloc(32, 7)));
+    let sealed: ReturnType<typeof getNativeContentOperation>;
+    try { sealed = getNativeContentOperation(db,'observation',id,flags.deviceId); }
+    finally { configureSyncE2E(null); }
+    const sealedBody = JSON.parse(sealed!.operation.body) as { payload: { alg: string } };
+    expect(sealedBody.payload.alg).toBe('cmem-e2e-v1');
+    const entityId = JSON.parse(sealed!.operation.body).id as string;
+    db.prepare("INSERT INTO sync_content_outbox(entity_id,kind,origin_local_id,entity_rev,body,operation_sha256,deleted,created_at_epoch) VALUES(?,'observation',?,?,?,?,0,1)")
+      .run(entityId, id, '1', sealed!.operation.body, sealed!.operation.operation_sha256);
+    // The worker has no codec; the sealed row is still readable evidence, not corruption.
+    const evidence = readLocalConflictEvidence(db, flags.deviceId, 'observation', id);
+    expect(evidence.outbox).toHaveLength(1);
+    expect(evidence.native).not.toBeNull();
+  } finally { configureSyncE2E(null); db.close(); }
 });
 
 it('runs conflict investigation off HTTP while its read-only SQLite connection is blocked', async () => {

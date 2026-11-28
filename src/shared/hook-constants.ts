@@ -91,8 +91,10 @@ export function isToolHookDisabledByEnv(
  * Opt-out gate for the SessionStart context injection (fork addition).
  *
  * CLAUDE_MEM_DISABLE_CONTEXT_INJECT=1 makes the `context` handler return an
- * empty additionalContext (no timeline, no memory instructions) without asking
- * the worker. Unlike CLAUDE_MEM_EXCLUDED_PROJECTS, which stops recording too,
+ * empty additionalContext (no memory timeline) without asking the worker.
+ * Memory-use instructions are not part of SessionStart: they travel as the MCP
+ * server's initialize instructions (src/shared/memory-instructions.ts) and are
+ * unaffected. Unlike CLAUDE_MEM_EXCLUDED_PROJECTS, which stops recording too,
  * only the injection is switched off: observation, summarize, session-end and
  * the search tools (MCP / mem-search) never read this flag. A project's
  * settings.json `env` reaches the hook process, so it can be set per project.

@@ -32,6 +32,12 @@ function frozen(db: Database, kind: string, local: string, rev: string, at: numb
     VALUES (?, ?, ?, ?, ?, ?)`).run(kind, local, rev, JSON.stringify({ payload: list ? { list_name: list } : null }), deleted, at);
 }
 
+function sealedFrozen(db: Database, kind: string, local: string, rev: string, at: number): void {
+  db.prepare(`INSERT INTO sync_content_outbox(kind, origin_local_id, entity_rev, body, deleted, created_at_epoch)
+    VALUES (?, ?, ?, ?, 0, ?)`).run(kind, local, rev,
+    JSON.stringify({ payload: { alg: 'cmem-e2e-v1', kid: '0'.repeat(16), n: '0'.repeat(16), ct: 'A'.repeat(88) } }), at);
+}
+
 it('counts distinct native revisions, frozen rows, and true queue ages without changing source rows', () => {
   const db = fixture();
   db.exec(`INSERT INTO observations(id,sync_rev,synced_at,origin_device_id,list_name,created_at_epoch) VALUES (1,'1',NULL,NULL,NULL,10), (2,'2',NULL,NULL,NULL,20),
@@ -64,6 +70,18 @@ it('counts distinct native revisions, frozen rows, and true queue ages without c
     heldUnsupportedKind: 4, oldestEligibleQueuedAt: null });
   expect(unsupported.tombstones.eligiblePending).toBe(1);
   expect(readSyncQueueInventory(db, enabled).kinds.work_state.eligiblePending).toBe(4);
+});
+
+it('counts a sealed work_state row as shared so a disabled shared-work write holds it', () => {
+  const db = fixture();
+  db.exec(`INSERT INTO work_state_entries(id,sync_rev,synced_at,origin_device_id,list_name,created_at_epoch)
+    VALUES (1,'1',NULL,NULL,'ordinary',60)`);
+  sealedFrozen(db, 'work_state', '1', '1', 1000);
+  const held = readSyncQueueInventory(db, { ...enabled, sharedWorkWritesEnabled: false });
+  expect(held.kinds.work_state).toMatchObject({ nativePending: 0, frozenPending: 1, eligiblePending: 0,
+    heldPending: 1, heldSharedState: 1 });
+  expect(readSyncQueueInventory(db, enabled).kinds.work_state).toMatchObject({ frozenPending: 1,
+    eligiblePending: 1, heldSharedState: 0 });
 });
 
 it('returns unknown for in-memory and closed readers and collapses pending reads', async () => {

@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { isSharedWorkList } from '../work-view/shared-records.mjs';
 import { CONTENT_KIND_SPECS } from './CloudSync.js';
-import { assertCanonicalDecimal, buildContentOperation, canonicalJson, parseCanonicalOperation, stableDocumentId, type CanonicalWireOp, type ContentKind } from './CanonicalContent.js';
+import { assertCanonicalDecimal, buildLocalUnsealedContentOperation, canonicalJson, parseCanonicalOperation, stableDocumentId, type CanonicalWireOp, type ContentKind } from './CanonicalContent.js';
 
 export class SyncRecoveryError extends Error {
   constructor(public readonly code: string, public readonly status = 409) { super(code); }
@@ -77,14 +77,16 @@ export function readLocalConflictEvidence(db: Database, deviceId: string, kind: 
         .all(entityId,MAX_CONFLICT_EVIDENCE_ROWS + 1) as Array<CanonicalWireOp & { entity_rev: string }>;
       for (const wrapper of wrappers) {
         try {
-          const parsed = parseCanonicalOperation({body:wrapper.body,operation_sha256:wrapper.operation_sha256});
+          // A worker thread has no E2E key, so a sealed body is opaque here. Validate its envelope and
+          // hashes, then accept it as sealed rather than calling it corrupt; only plaintext is decoded.
+          const parsed = parseCanonicalOperation({body:wrapper.body,operation_sha256:wrapper.operation_sha256}, { allowSealed: true });
           if (parsed.id !== entityId || parsed.entity_rev !== wrapper.entity_rev) throw new Error('identity mismatch');
         } catch { throw new SyncRecoveryError('repair_evidence_corrupt',409); }
       }
     }
     const localEpoch = (db.prepare("SELECT v FROM sync_state WHERE k='epoch'").get() as { v: string } | null)?.v ?? null;
     const rev = row ? assertCanonicalDecimal(row.sync_rev, { positive: true }) : null;
-    const native = row ? buildContentOperation({ kind, originDeviceId: deviceId, originLocalId, entityRev: rev!, payload: spec.toBody(row as never) }) : null;
+    const native = row ? buildLocalUnsealedContentOperation({ kind, originDeviceId: deviceId, originLocalId, entityRev: rev!, payload: spec.toBody(row as never) }) : null;
     // Retained malformed wrappers can legitimately have no revision. Keep their
     // diagnostics, but do not infer an ordering or a safe correction above them.
     const retained = [...heads, ...outbox, ...quarantine, ...deadLetters];
