@@ -1509,7 +1509,10 @@ var init_SettingsDefaultsManager = __esm({
         // DISABLE_UPDATES and CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC also turn it
         // off, set in the environment or in the env block of Claude Code's user or
         // managed settings.
-        CLAUDE_MEM_AUTO_UPDATE: "true",
+        // Fork default: off. npm's upstream promoted release is newer than this
+        // fork's 17.0.2-e2e.N pre-release version, so the updater would replace
+        // the fork. A settings.json that saves 'true' still turns it on.
+        CLAUDE_MEM_AUTO_UPDATE: "false",
         // only 'true' (any case) is on; 'false' or any other value = never check for or install an update
         CLAUDE_MEM_AUTO_UPDATE_PROMOTED_RELEASE_URL: "",
         // Empty = the built-in release switch (DEFAULT_PROMOTED_RELEASE_URL in src/services/auto-update/auto-update-check.ts), so a saved settings.json never pins it; tests and the sandbox run point it at a local server or a file:// path in settings.json, since the updater never reads its environment variable
