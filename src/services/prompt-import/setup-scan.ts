@@ -267,9 +267,12 @@ export class SetupScan {
           // A refusal of the upload itself arrives after the request was sent; a preflight or cooldown refusal sent nothing.
           const sent = (error as { sent?: boolean }).sent !== false;
           if (!sent) this.current = { ...this.current, uploadedAgents: [] };
-          const hostedNotice = code === 'hosted-too-large'
-            ? 'Your recent work is larger than the hosted setup limit, so automatic organization did not run. You can continue setting up Claude-Mem.'
-            : 'Automatic organization is temporarily unavailable. You can continue setting up Claude-Mem.';
+          const customNotice = (error as { hostedNotice?: unknown }).hostedNotice;
+          const hostedNotice = typeof customNotice === 'string' && customNotice.trim()
+            ? customNotice
+            : code === 'hosted-too-large'
+              ? 'Your recent work is larger than the hosted setup limit, so automatic organization did not run. You can continue setting up Claude-Mem.'
+              : 'Automatic organization is temporarily unavailable. You can continue setting up Claude-Mem.';
           this.finish({ ...pending.summary, hostedNotice }, pending.startedAt);
           return this.state();
         } catch { /* fall through to the failure below */ }

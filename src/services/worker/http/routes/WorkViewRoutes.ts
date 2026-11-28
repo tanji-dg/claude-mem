@@ -33,9 +33,10 @@ import { resolveOpenAICompatConfig } from '../../OpenAICompatProvider.js';
 import { resolveOpenAICompatReasoning } from '../../reasoning-budget.js';
 import { AutoRefreshWorker, refreshIntervalMs } from '../../../work-view/auto-refresh-worker.mjs';
 import { buildRefreshTask } from '../../../work-view/refresh-task.js';
-import { HostedIntent } from '../../../work-view/hosted-intent.js';
+import { HostedIntent, HostedUnavailableError } from '../../../work-view/hosted-intent.js';
 import { FocusShareError, FocusShares } from '../../../work-view/focus-share.js';
 import { FocusSharePublisher } from '../../../work-view/focus-share-publisher.js';
+import { syncE2ERequested } from '../../../sync/e2e-setup.js';
 import { cmemProOrigin } from '../../../../shared/cmem-gateway.js';
 import { isOpenRouterApiUrl } from '../../../../shared/openrouter-base-url.js';
 import { FOCUS_CHANGED_MESSAGE, focusChangeVersion } from '../../../../shared/focus-change-version.js';
@@ -78,6 +79,11 @@ const DELIVERABLE_CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.md': 'text/plain; charset=utf-8', '.markdown': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
   '.rst': 'text/plain; charset=utf-8', '.json': 'text/plain; charset=utf-8',
 };
+
+// End-to-end sync keeps the sync credential (the self-hosted hub's SELF_HOST_TOKEN)
+// and prompts off cmem.ai. These are the words the setup scan and My Work show.
+const E2E_HOSTED_NOTICE = 'Automatic organization is off on this device because end-to-end encryption is on: it would send your prompts and sync credential to cmem.ai. Your setup continues locally.';
+const E2E_FOCUS_SHARE_REFUSAL = 'Sharing to cmem.ai is unavailable on this device because end-to-end encryption is on: it would send your sync credential to cmem.ai.';
 
 const reviewBody = z.object({
   requestId: z.string().min(1).max(2000),
@@ -585,6 +591,7 @@ export class WorkViewRoutes extends BaseRouteHandler {
   private hostedIntent: Pick<HostedIntent, 'run' | 'state'> | null;
   private focusShares: NonNullable<WorkViewOptions['focusShares']> | null;
   private focusSharePublisher: FocusSharePublisher | null;
+  private e2eSync = false;
   private resumeSetup: (retry?: boolean) => Promise<void>;
   private readonly conversationContinuationRunner: ConversationContinuationRunner | null;
 
@@ -634,8 +641,9 @@ export class WorkViewRoutes extends BaseRouteHandler {
     this.setupTelemetry = options.setupTelemetry ?? null;
     this.settingsPath = options.settingsPath ?? USER_SETTINGS_PATH;
     this.historyImport = options.historyImport ?? null;
+    this.e2eSync = syncE2ERequested(SettingsDefaultsManager.loadFromFile(this.settingsPath, true, { readOnly: true }));
     this.hostedIntent = options.hostedIntent === undefined
-      ? (this.setupScan && ledgerDir && this.appendWorkStateEntry ? new HostedIntent({
+      ? (!this.e2eSync && this.setupScan && ledgerDir && this.appendWorkStateEntry ? new HostedIntent({
         origin: () => cmemProOrigin(),
         intentConfigPath: join(dirname(this.settingsPath), 'intent-install.json'),
         credentials: () => {
@@ -650,14 +658,14 @@ export class WorkViewRoutes extends BaseRouteHandler {
       }) : null)
       : options.hostedIntent;
     this.focusShares = options.focusShares === undefined
-      ? new FocusShares({
+      ? (!this.e2eSync ? new FocusShares({
         origin: () => cmemProOrigin(),
         registryPath: join(dirname(this.settingsPath), 'focus-shares.json'),
         credentials: () => {
           const settings = SettingsDefaultsManager.loadFromFile(this.settingsPath, true, { readOnly: true });
           return { token: settings.CLAUDE_MEM_CLOUD_SYNC_TOKEN?.trim() ?? '', userId: settings.CLAUDE_MEM_CLOUD_SYNC_USER_ID?.trim() ?? '' };
         },
-      })
+      }) : null)
       : options.focusShares;
     // Shared pages keep updating with My Work closed (R17.3): the worker publishes them on its own timer.
     this.focusSharePublisher = this.focusShares
@@ -671,6 +679,11 @@ export class WorkViewRoutes extends BaseRouteHandler {
       throw new Error('Another refresh is running. Try again when it finishes.');
     });
     if (this.hostedIntent) this.setupScan?.setExtractor((prompts, improveProduct) => this.hostedIntent!.run(prompts, improveProduct));
+    else if (this.e2eSync && this.setupScan) this.setupScan.setExtractor(async prompts => {
+      // An empty hand-off is how the scan finishes locally; anything else must not upload.
+      if (!prompts.length) return;
+      throw Object.assign(new HostedUnavailableError(E2E_HOSTED_NOTICE, 0, false), { hostedNotice: E2E_HOSTED_NOTICE });
+    });
     this.unsubscribeHistoryImport = this.historyImport?.subscribe(state => this.broadcast('setup-import', state)) ?? null;
     // Hosted extraction is awaited inside the scan, so failures stay in the scan screen's error slot.
     this.unsubscribeSetupScan = this.setupScan?.subscribe(state => {
@@ -1673,10 +1686,15 @@ export class WorkViewRoutes extends BaseRouteHandler {
     res.status(204).end();
   };
 
+  /** Why areas cannot be shared here; E2E keeps the sync credential off cmem.ai. */
+  private focusShareUnavailable(): string {
+    return this.e2eSync ? E2E_FOCUS_SHARE_REFUSAL : 'Sharing is unavailable on this worker.';
+  }
+
   /** Which areas this install shares, by id, with their links. No credentials and no page content. */
   private listFocusShares = (_req: Request, res: Response): void => {
     const shares = this.focusShares;
-    if (!shares) { res.json({ connected: false, shares: {} }); return; }
+    if (!shares) { res.json({ connected: false, shares: {}, unavailableReason: this.focusShareUnavailable() }); return; }
     const listed = Object.fromEntries(Object.entries(shares.list()).map(([id, entry]) => [id, {
       url: entry.url, sharedAt: entry.sharedAt, publishedAt: entry.publishedAt, publishError: this.focusSharePublisher?.errorFor(id) ?? null,
     }]));
@@ -1691,7 +1709,7 @@ export class WorkViewRoutes extends BaseRouteHandler {
   /** Shares an area (first call) or publishes its page now. The worker builds the page from its own work view. */
   private publishFocusShare = async (req: Request, res: Response): Promise<void> => {
     const { focusAreaId } = req.body as z.infer<typeof focusShareAreaBody>;
-    if (!this.focusSharePublisher) { res.status(503).json({ error: 'Sharing is unavailable on this worker.' }); return; }
+    if (!this.focusSharePublisher) { res.status(503).json({ error: this.focusShareUnavailable() }); return; }
     try {
       const { entry, sent } = await this.focusSharePublisher.publishArea(focusAreaId);
       res.json({ url: entry.url, sharedAt: entry.sharedAt, publishedAt: entry.publishedAt, sent });
@@ -1700,7 +1718,7 @@ export class WorkViewRoutes extends BaseRouteHandler {
 
   private stopFocusShare = async (req: Request, res: Response): Promise<void> => {
     const { focusAreaId } = req.body as z.infer<typeof focusShareAreaBody>;
-    if (!this.focusSharePublisher) { res.status(503).json({ error: 'Sharing is unavailable on this worker.' }); return; }
+    if (!this.focusSharePublisher) { res.status(503).json({ error: this.focusShareUnavailable() }); return; }
     try {
       await this.focusSharePublisher.stopArea(focusAreaId);
       res.json({ stopped: true });
@@ -1710,7 +1728,7 @@ export class WorkViewRoutes extends BaseRouteHandler {
   private focusShareComments = async (req: Request, res: Response): Promise<void> => {
     const focusAreaId = typeof req.query.focusAreaId === 'string' ? req.query.focusAreaId : '';
     if (!focusAreaIdField.safeParse(focusAreaId).success) { res.status(400).json({ error: 'focusAreaId is required.' }); return; }
-    if (!this.focusShares) { res.status(503).json({ error: 'Sharing is unavailable on this worker.' }); return; }
+    if (!this.focusShares) { res.status(503).json({ error: this.focusShareUnavailable() }); return; }
     try {
       res.json(await this.focusShares.comments(focusAreaId));
     } catch (error) { this.focusShareRefusal(res, error); }
@@ -1718,7 +1736,7 @@ export class WorkViewRoutes extends BaseRouteHandler {
 
   private commentOnFocusShare = async (req: Request, res: Response): Promise<void> => {
     const { focusAreaId, body } = req.body as z.infer<typeof focusShareCommentBody>;
-    if (!this.focusShares) { res.status(503).json({ error: 'Sharing is unavailable on this worker.' }); return; }
+    if (!this.focusShares) { res.status(503).json({ error: this.focusShareUnavailable() }); return; }
     try {
       res.status(201).json({ comment: await this.focusShares.comment(focusAreaId, body) });
     } catch (error) { this.focusShareRefusal(res, error); }
